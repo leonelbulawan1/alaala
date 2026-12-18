@@ -260,3 +260,44 @@ def test_gemini_style_provider_end_to_end(client):
     echoed = second["messages"][2]["tool_calls"][0]
     assert echoed["id"] == "call_1" and echoed["extra_content"]["google"]["thought_signature"] == "sig1"
     assert all(b.get("reasoning_effort") == "none" for b in seen)
+
+
+def test_openai_compatible_switches_to_backup_model_when_busy():
+    """Google returns 503 when a model is overloaded; Alaala must try the next listed model."""
+    import httpx
+    from app.ai.providers.openai_compatible import OpenAICompatibleProvider
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _j
+        model = _j.loads(request.content)["model"]
+        seen.append(model)
+        if model == "busy-model":
+            return httpx.Response(503, json={"error": "overloaded"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]})
+
+    p = OpenAICompatibleProvider("busy-model, backup-model", "https://x.test/v1", "k",
+                                 client=httpx.Client(transport=httpx.MockTransport(handler)))
+    turn = p.complete([{"role": "user", "content": "hi"}], [])
+    assert turn.text == "ok"
+    assert seen == ["busy-model", "busy-model", "backup-model"]
+    p.complete([{"role": "user", "content": "again"}], [])
+    assert seen[-1] == "backup-model"  # sticks with the model that works
+
+
+def test_openai_compatible_bad_key_does_not_try_other_models():
+    import httpx
+    import pytest
+    from app.ai.providers.openai_compatible import OpenAICompatibleProvider
+    from app.exceptions import AIProviderError
+
+    calls = []
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(401, json={"error": "bad key"})
+    p = OpenAICompatibleProvider("a,b", "https://x.test/v1", "k",
+                                 client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(AIProviderError, match="401"):
+        p.complete([{"role": "user", "content": "hi"}], [])
+    assert len(calls) == 1
