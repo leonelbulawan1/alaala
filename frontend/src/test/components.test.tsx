@@ -92,5 +92,5 @@ describe('SignIn', () => {
 
 it('shows the required legal disclaimer text', () => {
   render(<Disclaimer />)
-  expect(screen.getByText(/Letter of Wishes is a personal message and is not a legally valid will or legal document\. Alaala is an academic software project and does not provide legal advice\./)).toBeInTheDocument()
+  expect(screen.getByText(/Letter of Wishes is a personal message and is not a legally valid will or legal document\. MMK – Maalaala Mo Kaya is an academic software project and does not provide legal advice\./)).toBeInTheDocument()
 })

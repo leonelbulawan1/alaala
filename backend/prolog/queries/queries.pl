@@ -42,4 +42,8 @@ q_explain(B, E, L, Today) :-
     format("DECISION\t~w~n", [Decision]),
     writeln('END').
 
+q_checkin(Today) :-
+    checkin_status(Today, Status, Since, N),
+    format("~w\t~w\t~w~n", [Status, Since, N]).
+
 q_check :- writeln('alaala-prolog-ok').

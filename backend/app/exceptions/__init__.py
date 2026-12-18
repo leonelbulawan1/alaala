@@ -1,4 +1,4 @@
-"""Typed exception hierarchy for Alaala.
+"""Typed exception hierarchy for MMK – Maalaala Mo Kaya.
 
 Every exception carries two messages:
 

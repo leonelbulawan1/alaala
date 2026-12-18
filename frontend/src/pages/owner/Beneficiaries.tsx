@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { CheckCircle2, Eye, Gavel, HelpCircle, KeyRound, ShieldCheck, ShieldOff, UserPlus, Users, XCircle } from 'lucide-react'
+import { CheckCircle2, Copy, Eye, Gavel, HelpCircle, KeyRound, Mail, Send, ShieldCheck, ShieldOff, UserPlus, Users, XCircle } from 'lucide-react'
 import { get, post, put } from '../../services/api'
-import type { BeneficiariesResponse, BeneficiaryRow } from '../../types/api'
+import type { BeneficiariesResponse, BeneficiaryRow, InviteResult } from '../../types/api'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Spinner } from '../../components/common/ui'
 import { formatDate, LEVEL_LABEL } from '../../utils/format'
 
@@ -15,12 +15,56 @@ const addSchema = z.object({
   handle,
   relationship: z.string().trim().max(80),
   email: z.union([z.literal(''), z.string().trim().regex(/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/, 'Enter a valid email')]),
-  password: z.string(),
-}).refine((v) => !v.email || v.password.length >= 10, { path: ['password'], message: 'Set an initial password (10+ characters)' })
+})
 type AddValues = z.infer<typeof addSchema>
 
 const trusteeSchema = z.object({ display_name: z.string().trim().min(2, 'Enter a name'), handle, contact: z.string().trim().max(200) })
 type TrusteeValues = z.infer<typeof trusteeSchema>
+
+/** What happened to an invitation, with the link as a fallback the owner can send another way. */
+function InviteNotice({ inv, name, onClose }: { inv: InviteResult; name: string; onClose?: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(inv.link); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* the link stays visible to copy by hand */ }
+  }
+  const tone = inv.delivery === 'sent' ? 'ok' : inv.delivery === 'failed' ? 'bad' : 'neutral'
+  const title = inv.delivery === 'sent' ? `Invitation emailed to ${inv.email}`
+    : inv.delivery === 'failed' ? `The email to ${inv.email} could not be sent`
+    : 'Send this invitation link yourself'
+  return (
+    <Alert tone={tone} title={title}>
+      <p>{inv.delivery === 'sent'
+        ? `${name} will get a link to create their own password. You can also share the link below.`
+        : `Email sending is not set up${inv.delivery === 'failed' ? ' correctly' : ''}. Copy the link and send it to ${name} by text, Messenger or email.`}
+        {' '}It works once and expires on {formatDate(inv.expires_at)}.</p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <code data-testid="invite-link" className="min-w-0 flex-1 truncate rounded bg-white/70 px-2 py-1 text-[12px]">{inv.link}</code>
+        <div className="flex gap-2">
+          <Button size="sm" variant="secondary" onClick={copy}><Copy className="size-3.5" /> {copied ? 'Copied' : 'Copy link'}</Button>
+          {onClose && <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>}
+        </div>
+      </div>
+    </Alert>
+  )
+}
+
+function InviteForm({ b, onSent }: { b: BeneficiaryRow; onSent: (r: InviteResult) => void }) {
+  const qc = useQueryClient()
+  const [email, setEmail] = useState(b.invite?.email ?? '')
+  const m = useMutation({
+    mutationFn: () => post<InviteResult>(`/api/beneficiaries/${b.id}/invite`, { email: email || undefined }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['beneficiaries'] }); onSent(r) },
+  })
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); m.mutate() }} className="rounded-lg border border-line bg-paper p-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+      {m.error && <div className="sm:col-span-2"><Alert tone="bad">{(m.error as Error).message}</Alert></div>}
+      <Field label={`${b.display_name}’s email`} htmlFor={`ie_${b.id}`} hint="They choose their own password from the link. Earlier links stop working.">
+        <Input id={`ie_${b.id}`} type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+      </Field>
+      <Button type="submit" size="sm" loading={m.isPending} disabled={!email}><Send className="size-3.5" /> {b.invite ? 'Send new invitation' : 'Send invitation'}</Button>
+    </form>
+  )
+}
 
 function LoginForm({ b, onDone }: { b: BeneficiaryRow; onDone: () => void }) {
   const qc = useQueryClient()
@@ -155,12 +199,15 @@ export default function Beneficiaries() {
   const [adding, setAdding] = useState(false)
   const [previewing, setPreviewing] = useState<string | null>(null)
   const [loginFor, setLoginFor] = useState<string | null>(null)
+  const [inviteFor, setInviteFor] = useState<string | null>(null)
+  const [invites, setInvites] = useState<Record<string, InviteResult>>({})
+  const [justAdded, setJustAdded] = useState<{ name: string; invite: InviteResult } | null>(null)
   const reinstate = useMutation({ mutationFn: (id: string) => post(`/api/beneficiaries/${id}/reinstate`), onSuccess: () => qc.invalidateQueries() })
-  const add = useForm<AddValues>({ resolver: zodResolver(addSchema), defaultValues: { relationship: '', email: '', password: '' } })
+  const add = useForm<AddValues>({ resolver: zodResolver(addSchema), defaultValues: { relationship: '', email: '' } })
   const trustee = useForm<TrusteeValues>({ resolver: zodResolver(trusteeSchema), values: data?.trustee ? { display_name: data.trustee.display_name, handle: data.trustee.handle, contact: data.trustee.contact } : undefined })
   const addMut = useMutation({
-    mutationFn: (v: AddValues) => post('/api/beneficiaries', { ...v, email: v.email || undefined, password: v.email ? v.password : undefined }),
-    onSuccess: () => { qc.invalidateQueries(); add.reset(); setAdding(false) },
+    mutationFn: (v: AddValues) => post<{ id: string; invite?: InviteResult }>('/api/beneficiaries', { ...v, email: v.email || undefined }),
+    onSuccess: (r, v) => { qc.invalidateQueries(); add.reset(); setAdding(false); setJustAdded(r.invite ? { name: v.display_name, invite: r.invite } : null) },
   })
   const revoke = useMutation({ mutationFn: (id: string) => post(`/api/beneficiaries/${id}/revoke`), onSuccess: () => qc.invalidateQueries() })
   const saveTrustee = useMutation({ mutationFn: (v: TrusteeValues) => put('/api/trustee', v), onSuccess: () => qc.invalidateQueries() })
@@ -178,12 +225,16 @@ export default function Beneficiaries() {
             <Field label="Full name" htmlFor="b_name" error={add.formState.errors.display_name?.message}><Input id="b_name" {...add.register('display_name')} /></Field>
             <Field label="Handle (used in your policy)" htmlFor="b_handle" error={add.formState.errors.handle?.message}><Input id="b_handle" placeholder="maria" {...add.register('handle')} /></Field>
             <Field label="Relationship" htmlFor="b_rel"><Input id="b_rel" placeholder="Daughter" {...add.register('relationship')} /></Field>
-            <Field label="Login email (optional)" htmlFor="b_email" error={add.formState.errors.email?.message}><Input id="b_email" type="email" {...add.register('email')} /></Field>
-            <Field label="Initial password" htmlFor="b_pw" error={add.formState.errors.password?.message} hint="Only needed when you give them a login (10+ characters with a number or symbol)."><Input id="b_pw" type="password" autoComplete="new-password" {...add.register('password')} /></Field>
-            <div className="flex items-end justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" loading={addMut.isPending}>Register</Button></div>
+            <Field label="Email (optional)" htmlFor="b_email" error={add.formState.errors.email?.message}
+              hint={data?.email_configured ? 'We email them a link to create their own password.' : 'You get a link to send them, so they can create their own password.'}>
+              <Input id="b_email" type="email" autoComplete="off" {...add.register('email')} />
+            </Field>
+            <div className="flex items-end justify-end gap-2 sm:col-span-2"><Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" loading={addMut.isPending}>Register</Button></div>
           </form>
         </Card>
       )}
+
+      {justAdded && <div className="mb-6"><InviteNotice inv={justAdded.invite} name={justAdded.name} onClose={() => setJustAdded(null)} /></div>}
 
       {isLoading ? <Spinner /> : error ? <Alert tone="bad">{(error as Error).message}</Alert> : (
         <div className="grid gap-6 lg:grid-cols-[1.5fr_1fr]">
@@ -194,11 +245,12 @@ export default function Beneficiaries() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <p className="font-semibold">{b.display_name} <span className="font-normal text-muted">@{b.handle}</span></p>
-                    <p className="text-[13px] text-muted">{b.relationship || 'Beneficiary'} · {b.has_login ? b.login_email : 'No login'}</p>
+                    <p className="text-[13px] text-muted">{b.relationship || 'Beneficiary'} · {b.has_login ? b.login_email : b.invite ? `Invited ${b.invite.email}` : 'No login'}</p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone={b.status === 'active' ? 'ok' : 'neutral'}>{b.status}</Badge>
                     {b.custody_successor && <Badge tone="wine">Custody successor</Badge>}
+                    {!b.has_login && b.invite && <Badge tone={b.invite.expired ? 'bad' : 'warn'}><Mail className="size-3" /> {b.invite.expired ? 'Invitation expired' : 'Invitation pending'}</Badge>}
                   </div>
                 </div>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 text-[13px]">
@@ -218,12 +270,15 @@ export default function Beneficiaries() {
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setPreviewing(previewing === b.handle ? null : b.handle)}><Eye className="size-3.5" /> {previewing === b.handle ? 'Hide' : 'Preview'} access</Button>
-                  {b.status === 'active' && <Button size="sm" variant="ghost" onClick={() => setLoginFor(loginFor === b.id ? null : b.id)}><KeyRound className="size-3.5" /> {b.has_login ? 'Reset password' : 'Give a login'}</Button>}
+                  {b.status === 'active' && b.has_login && <Button size="sm" variant="ghost" onClick={() => setLoginFor(loginFor === b.id ? null : b.id)}><KeyRound className="size-3.5" /> Reset password</Button>}
+                  {b.status === 'active' && !b.has_login && <Button size="sm" variant="ghost" onClick={() => setInviteFor(inviteFor === b.id ? null : b.id)}><Send className="size-3.5" /> {b.invite ? 'Resend invitation' : 'Invite by email'}</Button>}
                   {b.status === 'active'
                     ? <Button size="sm" variant="ghost" onClick={() => window.confirm(`Revoke ${b.display_name}? They will lose all access.`) && revoke.mutate(b.id)}><ShieldOff className="size-3.5" /> Revoke</Button>
                     : <Button size="sm" variant="ghost" onClick={() => reinstate.mutate(b.id)}><ShieldCheck className="size-3.5" /> Reinstate</Button>}
                 </div>
                 {loginFor === b.id && <div className="mt-3"><LoginForm b={b} onDone={() => setLoginFor(null)} /></div>}
+                {inviteFor === b.id && <div className="mt-3"><InviteForm b={b} onSent={(r) => { setInvites((x) => ({ ...x, [b.id]: r })); setInviteFor(null) }} /></div>}
+                {invites[b.id] && <div className="mt-3"><InviteNotice inv={invites[b.id]} name={b.display_name} onClose={() => setInvites(({ [b.id]: _drop, ...rest }) => rest)} /></div>}
                 {previewing === b.handle && <div className="mt-3"><AccessPreview b={b} /></div>}
               </Card>
             ))}

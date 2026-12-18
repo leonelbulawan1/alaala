@@ -64,8 +64,16 @@ export interface Dashboard {
   beneficiaries: { handle: string; display_name: string; status: string; relationship: string }[]
   policy: { active_version: number | null; frozen: boolean; updated_at: string | null }
   integrity: { valid: boolean; record_count: number; last_verified_at: string | null }
+  checkin: CheckIn | null
   today: string
 }
+
+export interface CheckIn {
+  status: 'ok' | 'due_soon' | 'overdue' | 'never' | 'not_required'
+  days_since: number; interval: number; last_check_in: string | null; due_on: string | null
+}
+
+export interface LexToken { type: string; value: string; line: number; column: number }
 
 export interface BeneficiaryRow {
   id: string
@@ -78,16 +86,21 @@ export interface BeneficiaryRow {
   protocol: { grants: string[]; denials: string[] } | null
   releases: { title: string; release_date: string }[]
   custody_successor: boolean
+  invite: { email: string; expires_at: string; delivery: InviteDelivery; expired: boolean } | null
 }
+
+export type InviteDelivery = 'sent' | 'not_configured' | 'failed'
+export interface InviteResult { link: string; delivery: InviteDelivery; email: string; expires_at: string }
 
 export interface BeneficiariesResponse {
   beneficiaries: BeneficiaryRow[]
+  email_configured: boolean
   trustee: { handle: string; display_name: string; contact: string; unavailable_since: string | null } | null
   custody_rule: { successor: string; days: number } | null
 }
 
 export interface PolicyStatement {
-  type: 'protocol' | 'release' | 'custody' | 'default_writing_mode'
+  type: 'protocol' | 'release' | 'custody' | 'default_writing_mode' | 'checkin'
   beneficiary?: string
   rules?: string[]
   title?: string
@@ -105,6 +118,7 @@ export interface PolicyPreview {
   prolog_facts: string
   warnings: string[]
   diagnostics?: Diagnostic[]
+  tokens?: LexToken[]
   source_hash: string
 }
 

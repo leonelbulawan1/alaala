@@ -20,7 +20,7 @@ export function AnswerView({ answer }: { answer: AssistantAnswer }) {
   return (
     <div className="space-y-3">
       {answer.provider?.fallback && (
-        <p className="flex items-center gap-1.5 text-[12px] text-muted"><AlertTriangle className="size-3.5" /> The AI model was unavailable, so Alaala’s built-in assistant answered.</p>
+        <p className="flex items-center gap-1.5 text-[12px] text-muted"><AlertTriangle className="size-3.5" /> The AI model was unavailable, so MMK’s built-in assistant answered.</p>
       )}
       {answer.kind === 'unverified' && (
         <p className="flex items-center gap-1.5 text-[12.5px] text-warn"><AlertTriangle className="size-3.5" /> Not a verified, grounded answer.</p>

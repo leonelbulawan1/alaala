@@ -5,7 +5,7 @@ import { Disclaimer } from '../components/common/ui'
 
 const FEATURES = [
   { icon: BookLock, title: 'An append-only diary', body: 'Entries are never overwritten. Corrections become new versions, and every record is sealed into a SHA-256 hash chain.' },
-  { icon: Sparkles, title: 'Three ways to write', body: 'Keep your words exactly (Verbatim), let Alaala tidy spelling and punctuation (Light Fix), or get explained suggestions (Review).' },
+  { icon: Sparkles, title: 'Three ways to write', body: 'Keep your words exactly (Verbatim), let MMK tidy spelling and punctuation (Light Fix), or get explained suggestions (Review).' },
   { icon: FileCode2, title: 'Instructions in your own words', body: 'A small policy language — “may read summary of entries tagged family” — compiles into rules that govern every request.' },
   { icon: Scale, title: 'Decided by logic, not guesswork', body: 'A Prolog rule engine denies by default and lets an explicit denial overrule any permission.' },
   { icon: MessageCircleHeart, title: 'An assistant that cites', body: 'Loved ones can ask questions. Answers use only what they are allowed to see, and cite the date of every entry used.' },
@@ -26,7 +26,7 @@ export default function Landing() {
       <main>
         <section className="mx-auto grid max-w-[1160px] items-center gap-12 px-4 sm:px-6 pt-10 pb-16 lg:grid-cols-[1.1fr_0.9fr] lg:pt-16 lg:pb-24">
           <div>
-            <p className="eyebrow text-wine-700">Alaala · My Personal AI Diary</p>
+            <p className="eyebrow text-wine-700">MMK · Maalaala Mo Kaya</p>
             <h1 className="display mt-4 text-[40px] leading-[1.08] sm:text-[54px]">
               Your memories, kept the way <em className="text-wine-600 not-italic sm:italic">you</em> decide.
             </h1>
@@ -70,7 +70,7 @@ export default function Landing() {
         <section className="border-y border-line bg-white">
           <div className="mx-auto max-w-[1160px] px-4 sm:px-6 py-16">
             <div className="max-w-2xl">
-              <p className="eyebrow">What Alaala does</p>
+              <p className="eyebrow">What MMK does</p>
               <h2 className="display mt-2 text-[30px] leading-tight">A diary that keeps its promises</h2>
             </div>
             <div className="mt-10 grid gap-x-10 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">

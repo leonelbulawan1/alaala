@@ -49,3 +49,38 @@ test('policy: impact preview and static analysis before activating', async ({ pa
   await expect(row).toContainText('Existence only')
   if (SHOTS && info.project.name === 'desktop') await page.screenshot({ path: `${SHOTS}/policy-impact.png`, fullPage: true })
 })
+
+test('invite by email: the beneficiary opens the link, sets a password, and reaches the portal', async ({ page, browser }, info) => {
+  await ownerSignIn(page)
+  await page.goto('/app/beneficiaries')
+  await page.getByRole('button', { name: /Register beneficiary/ }).click()
+  const handle = `lito_${info.project.name}`
+  await page.getByLabel('Full name').fill('Lito Reyes')
+  await page.getByLabel('Handle (used in your policy)').fill(handle)
+  await page.getByLabel('Relationship').fill('Nephew')
+  await page.getByLabel('Email (optional)').fill(`${handle}@example.com`)
+  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  const link = await page.getByTestId('invite-link').first().innerText()
+  expect(link).toContain('/invite/')
+
+  const guest = await browser.newPage()
+  await guest.goto(new URL(link).pathname)
+  await expect(guest.getByRole('heading', { name: 'Welcome, Lito' })).toBeVisible()
+  await guest.getByLabel('Create a password').fill('LitoPassword#1')
+  await guest.getByLabel('Confirm password').fill('LitoPassword#1')
+  await guest.getByRole('button', { name: 'Create my account' }).click()
+  await expect(guest).toHaveURL(/\/portal/)
+  await guest.close()
+
+  await guest.context().close().catch(() => {})
+  const again = await browser.newPage()
+  await again.goto(new URL(link).pathname)
+  await expect(again.getByText('This link no longer works')).toBeVisible()
+  await again.close()
+})
+
+test('proof of life: the owner checks in from the dashboard', async ({ page }) => {
+  await ownerSignIn(page)
+  await page.goto('/app')
+  await expect(page.getByText('Proof of life')).toBeVisible()
+})

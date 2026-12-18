@@ -57,10 +57,25 @@ class Settings(BaseSettings):
     # Testing tools (simulated date, tamper demonstration). Defaults to off in production.
     allow_simulation: bool | None = None
 
+    # Public address of the web app, used in invitation links (e.g. https://alaala-nine.vercel.app).
+    public_app_url: str = "http://localhost:5173"
+    # Email delivery for beneficiary invitations: "" (off: the owner copies the link),
+    # "console" (log only), "brevo" (HTTPS API, free tier) or "smtp".
+    email_provider: str = ""
+    email_from: str = ""
+    email_from_name: str = "MMK – Maalaala Mo Kaya"
+    brevo_api_key: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    invite_valid_days: int = 7
+
     login_rate_limit_per_minute: int = 10
     ask_rate_limit_per_minute: int = 30
 
-    @field_validator("demo_password", "admin_email", "admin_password", "ai_api_key", mode="before")
+    @field_validator("demo_password", "admin_email", "admin_password", "ai_api_key", "brevo_api_key",
+                     "smtp_password", "email_from", "public_app_url", mode="before")
     @classmethod
     def _strip(cls, v):
         # A space accidentally pasted into a hosting dashboard should not lock anyone out.

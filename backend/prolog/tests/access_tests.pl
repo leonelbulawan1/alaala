@@ -157,3 +157,23 @@ test(explanation_always_agrees_with_permitted) :-
              ( permitted(B, E, L, T) -> D == allow ; D == deny ) )).
 
 :- end_tests(explain).
+
+% ---------------- proof of life (require check in every N days) ----------------
+:- begin_tests(checkin).
+
+test(not_required_without_interval, [setup(user:retractall(checkin_interval(_)))]) :-
+    checkin_status(date(2030,1,1), S, _, _), S == not_required.
+test(never_checked_in, [setup((user:retractall(checkin_interval(_)), user:retractall(last_checkin(_)),
+                               user:assertz(checkin_interval(30))))]) :-
+    checkin_status(date(2030,1,1), S, _, N), S == never, N == 30.
+test(ok_due_soon_overdue, [setup((user:retractall(checkin_interval(_)), user:retractall(last_checkin(_)),
+                                  user:assertz(checkin_interval(30)), user:assertz(last_checkin(date(2030,1,1)))))]) :-
+    checkin_status(date(2030,1,10), S1, D1, _), S1 == ok, D1 == 9,
+    checkin_status(date(2030,1,29), S2, _, _),  S2 == due_soon,
+    checkin_status(date(2030,2,5),  S3, _, _),  S3 == overdue.
+test(overdue_checkin_releases_nothing, [setup((user:retractall(checkin_interval(_)), user:retractall(last_checkin(_)),
+                                               user:assertz(checkin_interval(1)), user:assertz(last_checkin(date(2020,1,1)))))]) :-
+    \+ permitted(maria, e_letter, verbatim, date(2030,1,1)),
+    \+ permitted(stranger, e_fiesta, existence, date(2030,1,1)).
+
+:- end_tests(checkin).

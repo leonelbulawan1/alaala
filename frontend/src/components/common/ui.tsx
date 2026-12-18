@@ -143,7 +143,7 @@ export function Stat({ label, value, hint, icon }: { label: string; value: React
 export function Disclaimer({ compact }: { compact?: boolean }) {
   return (
     <p className={cx('text-muted', compact ? 'text-[12px]' : 'text-[13px]')}>
-      Letter of Wishes is a personal message and is not a legally valid will or legal document. Alaala is an academic software project and does not provide legal advice.
+      Letter of Wishes is a personal message and is not a legally valid will or legal document. MMK – Maalaala Mo Kaya is an academic software project and does not provide legal advice.
     </p>
   )
 }

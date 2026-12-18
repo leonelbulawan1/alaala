@@ -10,7 +10,7 @@ interface Overview {
   today: string
   simulation_enabled: boolean
   death_confirmation_phrase: string
-  owners: { handle: string; display_name: string; status: string; policy_version: number | null; policy_frozen: boolean; trustee: string | null; trustee_unavailable_since: string | null; custodian: string }[]
+  owners: { handle: string; display_name: string; status: string; policy_version: number | null; policy_frozen: boolean; trustee: string | null; trustee_unavailable_since: string | null; custodian: string; checkin: { status: string; days_since: number; interval: number } | null; last_check_in: string | null }[]
 }
 
 export default function Simulation() {
@@ -46,11 +46,13 @@ export default function Simulation() {
       )}
       {data.owners.length === 0 && <Alert>No diary owners yet.</Alert>}
       {owner && (
-        <Card className="mb-6 p-5 grid gap-3 sm:grid-cols-4 text-[13.5px]">
+        <Card className="mb-6 p-5 grid gap-3 grid-cols-2 sm:grid-cols-5 text-[13.5px]">
           <div><p className="eyebrow">Owner</p><p className="mt-1 font-medium">{owner.display_name}</p></div>
           <div><p className="eyebrow">Status</p><p className="mt-1"><Badge tone={owner.status === 'deceased' ? 'warn' : 'ok'}>{owner.status}</Badge></p></div>
           <div><p className="eyebrow">Policy</p><p className="mt-1">v{owner.policy_version ?? '—'} {owner.policy_frozen && <Badge tone="warn">frozen</Badge>}</p></div>
           <div><p className="eyebrow">Custodian (Prolog)</p><p className="mt-1 font-mono">{owner.custodian}</p></div>
+          <div><p className="eyebrow">Proof of life (Prolog)</p><p className="mt-1">{!owner.checkin || owner.checkin.status === 'not_required' ? <span className="text-muted">not required</span>
+            : <Badge tone={owner.checkin.status === 'overdue' ? 'bad' : owner.checkin.status === 'ok' ? 'ok' : 'warn'}>{owner.checkin.status.replace('_', ' ')}{owner.checkin.status !== 'never' && ` · ${owner.checkin.days_since}d`}</Badge>}</p></div>
         </Card>
       )}
       <p className="eyebrow mb-3">Operations</p>

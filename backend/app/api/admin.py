@@ -48,16 +48,19 @@ def overview(identity: Identity = Depends(require_admin), db: Session = Depends(
     for o in db.query(m.Owner).all():
         t = db.query(m.Trustee).filter_by(owner_id=o.id).one_or_none()
         policy = authz.active_policy(db, o.id)
-        try:
-            custodian = authz.custodian(db, o, today(db))
+        try:  # one knowledge base, two Prolog questions
+            kb = authz.build_knowledge_base(db, o)
+            custodian = authz.custodian(db, o, today(db), kb=kb)
+            checkin = authz.checkin_status(db, o, today(db), kb=kb)
         except Exception:
-            custodian = "unavailable"
+            custodian, checkin = "unavailable", None
         owners.append({"handle": o.handle, "display_name": o.display_name, "status": o.status,
                        "policy_version": policy.version if policy else None,
                        "policy_frozen": bool(policy and policy.frozen),
                        "trustee": t.handle if t else None,
                        "trustee_unavailable_since": t.unavailable_since.isoformat() if t and t.unavailable_since else None,
-                       "custodian": custodian})
+                       "custodian": custodian, "checkin": checkin,
+                       "last_check_in": o.last_check_in.isoformat() if o.last_check_in else None})
     return {"today": today(db).isoformat(), "simulation_enabled": get_settings().simulation_enabled,
             "owners": owners, "death_confirmation_phrase": DEATH_CONFIRMATION}
 

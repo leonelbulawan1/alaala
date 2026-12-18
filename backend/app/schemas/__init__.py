@@ -116,6 +116,14 @@ class ChangePasswordIn(Strict):
     new_password: str = Field(min_length=10, max_length=200)
 
 
+class InviteIn(Strict):
+    email: EmailStr | None = None
+
+
+class AcceptInviteIn(Strict):
+    password: str = Field(min_length=10, max_length=200)
+
+
 class BeneficiaryLoginIn(Strict):
     email: EmailStr | None = None
     password: str = Field(min_length=10, max_length=200)

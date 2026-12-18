@@ -1,10 +1,41 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { BookOpen, FileCode2, Mail, PenLine, ShieldAlert, ShieldCheck, Users } from 'lucide-react'
-import { get } from '../../services/api'
-import type { Dashboard as D } from '../../types/api'
-import { Alert, Badge, Card, CardHeader, EmptyState, PageHeader, Spinner, Stat } from '../../components/common/ui'
+import { BookOpen, FileCode2, HeartPulse, Mail, PenLine, ShieldAlert, ShieldCheck, Users } from 'lucide-react'
+import { get, post } from '../../services/api'
+import type { CheckIn, Dashboard as D } from '../../types/api'
+import { Alert, Badge, Button, Card, CardHeader, EmptyState, PageHeader, Spinner, Stat } from '../../components/common/ui'
 import { formatDate, formatDateTime, MODE_LABEL } from '../../utils/format'
+
+const CHECKIN: Record<CheckIn['status'], { tone: 'ok' | 'warn' | 'bad' | 'neutral'; label: string }> = {
+  ok: { tone: 'ok', label: 'Checked in' }, due_soon: { tone: 'warn', label: 'Due soon' },
+  overdue: { tone: 'bad', label: 'Overdue' }, never: { tone: 'warn', label: 'Not yet' }, not_required: { tone: 'neutral', label: 'Off' },
+}
+
+/** Proof of life: the owner taps once; Prolog's checkin_status/4 decides ok / due soon / overdue. */
+function CheckInCard({ c, frozen }: { c: CheckIn; frozen: boolean }) {
+  const qc = useQueryClient()
+  const m = useMutation({ mutationFn: () => post('/api/owner/check-in'), onSuccess: () => qc.invalidateQueries({ queryKey: ['dashboard'] }) })
+  const st = CHECKIN[c.status]
+  return (
+    <Card>
+      <CardHeader title="Proof of life" icon={<HeartPulse className="size-[18px]" />} action={<Badge tone={st.tone}>{st.label}</Badge>} />
+      <div className="px-5 pb-5 text-[14px]">
+        {c.status === 'not_required' ? (
+          <p className="text-muted">Add <code className="font-mono text-[12.5px]">require check in every 30 days</code> to your policy, and your trustee is alerted if you go quiet. It never releases anything by itself.</p>
+        ) : (
+          <>
+            <p className="text-muted">
+              {c.status === 'never' ? `Your policy asks you to check in every ${c.interval} days.`
+                : c.status === 'overdue' ? `Your last check-in was ${c.days_since} days ago. Your trustee and the administrator can see that it is overdue.`
+                : `Last check-in ${c.days_since === 0 ? 'today' : `${c.days_since} day${c.days_since === 1 ? '' : 's'} ago`}. Next by ${c.due_on ? formatDate(c.due_on) : '—'}.`}
+            </p>
+            {!frozen && <Button className="mt-3 w-full" variant={c.status === 'ok' ? 'secondary' : 'primary'} loading={m.isPending} onClick={() => m.mutate()}><HeartPulse className="size-4" /> I’m okay — check in</Button>}
+          </>
+        )}
+      </div>
+    </Card>
+  )
+}
 
 export default function Dashboard() {
   const { data, isLoading, error } = useQuery({ queryKey: ['dashboard'], queryFn: () => get<D>('/api/owner/dashboard') })
@@ -62,6 +93,7 @@ export default function Dashboard() {
         </Card>
 
         <div className="flex flex-col gap-6">
+          {data.checkin && <CheckInCard c={data.checkin} frozen={frozen} />}
           <Card>
             <CardHeader title="Legacy policy" icon={<FileCode2 className="size-[18px]" />}
               action={<Link className="text-[13px] text-wine-700 hover:underline" to="/app/policy">Open editor</Link>} />

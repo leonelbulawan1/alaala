@@ -33,7 +33,7 @@
        custody_transfer/2, default_writing_mode/1,
        entry/3, entry_title/2, entry_tag/2, entry_mentions/2, entry_topic/2,
        integrity_ok/1, trustee/1, trustee_unavailable_since/2,
-       policy_line/2.
+       policy_line/2, checkin_interval/1, last_checkin/1.
 
 :- discontiguous grants/4, custodian/2.
 
@@ -190,6 +190,27 @@ may_manage_custody(Person, op(Op, Today)) :-
     custodian(Current, Today),      % compute with an unbound variable, then compare
     Current \== none,
     Person == Current.
+
+/* ------------------------------------------------------------------
+   Proof of life: "require check in every 30 days"
+   A missed check-in only RAISES AN ALERT. It never releases content and
+   never triggers the death workflow: that still needs the administrator.
+   ------------------------------------------------------------------ */
+
+%% checkin_status(+Today, -Status, -DaysSince, -Interval)
+checkin_status(Today, Status, Since, N) :-
+    checkin_interval(N),
+    last_checkin(Last),
+    days_between(Last, Today, Since),
+    (   Since > N       -> Status = overdue
+    ;   Since >= N - 3  -> Status = due_soon
+    ;   Status = ok
+    ),
+    !.
+checkin_status(_Today, not_required, 0, 0) :-
+    \+ checkin_interval(_), !.
+checkin_status(_Today, never, 0, N) :-        % required, but never checked in yet
+    checkin_interval(N).
 
 /* ------------------------------------------------------------------
    Explanation (proof trace)

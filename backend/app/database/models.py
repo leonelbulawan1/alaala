@@ -53,6 +53,8 @@ class Owner(Base):
     default_writing_mode: Mapped[str] = mapped_column(String(20), default="light_fix")
     status: Mapped[str] = mapped_column(String(20), default="alive")  # alive | deceased
     death_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: last proof-of-life check-in (``require check in every N days``); None = never
+    last_check_in: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -66,6 +68,20 @@ class Beneficiary(Base):
     display_name: Mapped[str] = mapped_column(String(120))
     relationship_label: Mapped[str] = mapped_column(String(80), default="")
     status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BeneficiaryInvite(Base):
+    """Single-use email invitation. Only the SHA-256 of the token is stored."""
+    __tablename__ = "beneficiary_invites"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("inv"))
+    beneficiary_id: Mapped[str] = mapped_column(ForeignKey("beneficiaries.id"), index=True)
+    email: Mapped[str] = mapped_column(String(254))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    delivery: Mapped[str] = mapped_column(String(20), default="not_configured")  # sent | not_configured | failed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

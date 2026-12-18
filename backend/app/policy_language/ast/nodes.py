@@ -15,7 +15,16 @@ class Node:
     column: int
 
     def to_dict(self) -> dict:
-        return {"node": type(self).__name__, **asdict(self)}
+        """JSON view; nested nodes keep their node name so the tree can be drawn."""
+        out: dict = {"node": type(self).__name__}
+        for name in self.__dataclass_fields__:
+            v = getattr(self, name)
+            if isinstance(v, Node):
+                v = v.to_dict()
+            elif isinstance(v, tuple) and v and isinstance(v[0], Node):
+                v = [x.to_dict() for x in v]
+            out[name] = v
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +65,13 @@ class DefaultModeStmt(Node):
     mode: str
 
 
-Statement = ProtocolDecl | ReleaseStmt | CustodyStmt | DefaultModeStmt
+@dataclass(frozen=True, slots=True)
+class CheckInStmt(Node):
+    """require check in every N days  — the owner's proof-of-life interval."""
+    days: int
+
+
+Statement = ProtocolDecl | ReleaseStmt | CustodyStmt | DefaultModeStmt | CheckInStmt
 
 
 @dataclass(frozen=True, slots=True)

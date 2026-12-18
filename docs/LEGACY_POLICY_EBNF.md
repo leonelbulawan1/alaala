@@ -23,7 +23,7 @@ source ──lexer──▶ tokens ──recursive-descent parser──▶ AST �
 | `EOF` | end of input | |
 
 Reserved words: `protocol may not see existence of read summary verbatim full text entries mentioning tagged about
-all release letter to when date transfer custody if trustee unavailable for days default writing mode`.
+all release letter to when date transfer custody if trustee unavailable for days default writing mode require check in every`.
 
 Whitespace between tokens is ignored. Blank lines and lines starting with `#` are ignored; `#` starts a comment
 anywhere. **Tabs in indentation are rejected.** Every token carries a 1-based line and column.
@@ -39,7 +39,8 @@ program         = { NEWLINE } , statement , { statement } , EOF ;
 statement       = protocol_decl
                 | release_stmt
                 | custody_stmt
-                | mode_stmt ;
+                | mode_stmt
+                | checkin_stmt ;
 
 (* A. protocol declaration *)
 protocol_decl   = "protocol" , IDENT , ":" , NEWLINE ,
@@ -64,6 +65,7 @@ custody_stmt    = "transfer" , "custody" , "to" , IDENT ,
 
 (* D. default writing mode *)
 mode_stmt       = "default" , "writing" , "mode" , ":" , ( IDENT | "verbatim" ) , NEWLINE ;
+checkin_stmt    = "require" , "check" , "in" , "every" , INTEGER , "days" , NEWLINE ;   (* proof of life *)
 
 continuation    = [ NEWLINE , [ INDENT ] ] ;   (* the condition may sit on the next line *)
 end             = NEWLINE , [ DEDENT ] ;       (* DEDENT iff the continuation was indented *)
@@ -84,6 +86,7 @@ Terminals are the quoted words and the token classes in §1; non-terminals are t
 | `release_stmt` | `parse_release` |
 | `custody_stmt` | `parse_custody` |
 | `mode_stmt` | `parse_default_mode` |
+| `checkin_stmt` | `parse_checkin` |
 | `continuation` / `end` | `_continuation` / `_end` |
 
 The grammar is LL(1): each alternative starts with a distinct keyword, so the parser decides with one token of
@@ -230,3 +233,19 @@ protocol summary:                                   # reserved word as a name
 release letter "x" to maria when date >= 2040-02-30 # semantic: not a real date
 protocol ghost:                                     # semantic: not a registered beneficiary
 ```
+
+
+## Language extension: proof of life (`checkin_stmt`)
+
+`require check in every 30 days` was added after the first release, to show how the language grows:
+four new reserved words in the lexer, one new EBNF rule, one new parser method (`parse_checkin`), one
+semantic check in the interpreter (1–365 days, at most once) and one compiled fact, `checkin_interval(30).`
+Prolog's `checkin_status/4` compares it with the owner's last check-in (`last_checkin/1`, from the database)
+and answers `ok`, `due_soon`, `overdue`, `never` or `not_required`. An overdue check-in only alerts the trustee
+and the administrator; it never releases content and never triggers the death workflow.
+
+## Static analysis
+
+After interpretation, `app/policy_language/analysis.py` runs a warning pass over the AST: W001 duplicate rule,
+W002 redundant grant, W003 grant overridden by a denial, W004 registered beneficiary with no access, W005 release
+date already passed, I001 verbatim access to all entries.

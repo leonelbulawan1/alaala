@@ -22,7 +22,7 @@ from typing import Iterable
 from app.domain.protocols.protocol import (AboutSelector, AllEntriesSelector, Grant, MentioningSelector,
                                            Protocol, ReleaseGrant, Selector, TaggedSelector)
 from app.exceptions import PolicySemanticError
-from app.policy_language.ast.nodes import (CustodyStmt, DefaultModeStmt, Program, ProtocolDecl,
+from app.policy_language.ast.nodes import (CheckInStmt, CustodyStmt, DefaultModeStmt, Program, ProtocolDecl,
                                            ReleaseStmt, SelectorNode)
 
 WRITING_MODES = ("verbatim", "light_fix", "review")
@@ -43,6 +43,8 @@ class PolicyIR:
     warnings: tuple[str, ...] = field(default_factory=tuple)
     #: (prolog fact without the final '.', source line) — used to explain decisions.
     provenance: tuple[tuple[str, int], ...] = field(default_factory=tuple)
+    #: proof-of-life interval in days (``require check in every N days``)
+    checkin_days: int | None = None
 
     def summary(self) -> list[dict]:
         out: list[dict] = []
@@ -59,6 +61,11 @@ class PolicyIR:
                                    f"passes to {self.custody.successor} (custody grants no diary content)."})
         if self.default_writing_mode:
             out.append({"type": "default_writing_mode", "mode": self.default_writing_mode})
+        if self.checkin_days:
+            out.append({"type": "checkin", "days": self.checkin_days,
+                        "meaning": f"The owner confirms they are well at least every {self.checkin_days} days. "
+                                   f"A missed check-in alerts the trustee and the administrator; it never "
+                                   f"releases anything by itself."})
         return out
 
 
@@ -89,6 +96,7 @@ class Interpreter:
         releases: list[ReleaseGrant] = []
         custody: CustodyRule | None = None
         mode: str | None = None
+        checkin: int | None = None
         warnings: list[str] = []
         provenance: list[tuple[str, int]] = []
 
@@ -142,8 +150,15 @@ class Interpreter:
                         f"Unknown writing mode '{stmt.mode}'; use verbatim, light_fix or review",
                         stmt.line, stmt.column)
                 mode = stmt.mode
+            elif isinstance(stmt, CheckInStmt):
+                if checkin is not None:
+                    raise PolicySemanticError("Only one check-in statement is allowed", stmt.line, stmt.column)
+                if not 1 <= stmt.days <= 365:
+                    raise PolicySemanticError("Check-in interval must be between 1 and 365 days",
+                                              stmt.line, stmt.column)
+                checkin = stmt.days
             else:  # pragma: no cover - parser cannot produce other nodes
                 raise PolicySemanticError("Unsupported statement", stmt.line, stmt.column)
 
         return PolicyIR(tuple(protocols.values()), tuple(releases), custody, mode, tuple(warnings),
-                        tuple(provenance))
+                        tuple(provenance), checkin)

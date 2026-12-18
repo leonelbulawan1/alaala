@@ -84,6 +84,7 @@ def build_knowledge_base(db: Session, owner: m.Owner) -> KnowledgeBase:
         trustee=trustee.handle if trustee else None,
         trustee_unavailable_since=trustee.unavailable_since if trustee else None,
         policy_facts=policy.compiled_facts if policy else "",
+        last_checkin=owner.last_check_in,
     )
 
 
@@ -130,9 +131,15 @@ def may_modify_policy(db: Session, owner: m.Owner) -> bool:
     return engine().may_modify_policy(kb.all_facts(), owner.handle)
 
 
-def custodian(db: Session, owner: m.Owner, today: date) -> str:
-    kb = build_knowledge_base(db, owner)
+def custodian(db: Session, owner: m.Owner, today: date, kb: KnowledgeBase | None = None) -> str:
+    kb = kb or build_knowledge_base(db, owner)
     return engine().custodian(kb.all_facts(), today)
+
+
+def checkin_status(db: Session, owner: m.Owner, today: date, kb: KnowledgeBase | None = None) -> dict:
+    """Proof-of-life status, decided by Prolog's checkin_status/4."""
+    kb = kb or build_knowledge_base(db, owner)
+    return engine().checkin(kb.all_facts(), today)
 
 
 def may_manage_custody(db: Session, owner: m.Owner, person: str, operation: str, today: date) -> bool:

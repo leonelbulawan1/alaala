@@ -66,7 +66,7 @@ export function Assistant() {
   const [q, setQ] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const ask = useMutation({
-    mutationFn: (question: string) => post<AssistantAnswer>('/api/assistant/ask', { question }),
+    mutationFn: (question: string) => post<AssistantAnswer>('/api/assistant/ask', { question }, 100_000),
     onSuccess: (answer) => setTurns((t) => [...(t ?? []), { role: 'assistant', answer }]),
     onError: (e) => setTurns((t) => [...(t ?? []), { role: 'error', text: e instanceof ApiError ? e.message : 'Something went wrong.' }]),
   })

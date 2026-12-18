@@ -3,7 +3,7 @@
 One method per non-terminal of the EBNF in docs/LEGACY_POLICY_EBNF.md::
 
     program        = { NEWLINE } , { statement } , EOF ;
-    statement      = protocol_decl | release_stmt | custody_stmt | mode_stmt ;
+    statement      = protocol_decl | release_stmt | custody_stmt | mode_stmt | checkin_stmt ;
     protocol_decl  = "protocol" , IDENT , ":" , NEWLINE , INDENT ,
                      rule_line , { rule_line } , DEDENT ;
     rule_line      = "may" , [ "not" ] , permission , selector , NEWLINE ;
@@ -20,6 +20,7 @@ One method per non-terminal of the EBNF in docs/LEGACY_POLICY_EBNF.md::
                      continuation , "if" , "trustee" , "unavailable" ,
                      "for" , INTEGER , "days" , end ;
     mode_stmt      = "default" , "writing" , "mode" , ":" , IDENT , NEWLINE ;
+    checkin_stmt   = "require" , "check" , "in" , "every" , INTEGER , "days" , NEWLINE ;
     continuation   = [ NEWLINE , [ INDENT ] ] ;
     end            = NEWLINE , [ DEDENT ]   (* DEDENT only if continuation was indented *)
 
@@ -30,7 +31,7 @@ unexpected token raises :class:`PolicySyntaxError` with its line/column.
 from __future__ import annotations
 
 from app.exceptions import PolicySyntaxError
-from app.policy_language.ast.nodes import (CustodyStmt, DefaultModeStmt, PermissionRule, Program,
+from app.policy_language.ast.nodes import (CheckInStmt, CustodyStmt, DefaultModeStmt, PermissionRule, Program,
                                            ProtocolDecl, ReleaseStmt, SelectorNode, Statement)
 from app.policy_language.lexer.lexer import T, Token, tokenize
 
@@ -111,11 +112,13 @@ class Parser:
             return self.parse_custody()
         if tok.is_kw("default"):
             return self.parse_default_mode()
+        if tok.is_kw("require"):
+            return self.parse_checkin()
         if tok.type is T.INDENT:
             raise PolicySyntaxError("Unexpected indentation", tok.line, tok.column)
         raise PolicySyntaxError(
             f"Unknown statement starting with {_describe(tok)}; expected 'protocol', 'release', "
-            f"'transfer' or 'default'", tok.line, tok.column)
+            f"'transfer', 'default' or 'require'", tok.line, tok.column)
 
     def parse_protocol(self) -> ProtocolDecl:
         start = self.expect_kw("protocol")
@@ -241,6 +244,17 @@ class Parser:
             mode = self.identifier("a writing mode name").value
         self.expect(T.NEWLINE, "end of line")
         return DefaultModeStmt(start.line, start.column, mode)
+
+
+    def parse_checkin(self) -> CheckInStmt:
+        start = self.expect_kw("require")
+        self.expect_kw("check")
+        self.expect_kw("in")
+        self.expect_kw("every")
+        days = self.expect(T.INTEGER, "a number of days").value
+        self.expect_kw("days")
+        self.expect(T.NEWLINE, "end of line")
+        return CheckInStmt(start.line, start.column, int(days))
 
 
 def parse(source: str) -> Program:

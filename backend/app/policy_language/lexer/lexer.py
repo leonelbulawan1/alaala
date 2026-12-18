@@ -34,6 +34,7 @@ KEYWORDS = frozenset({
     "release", "letter", "to", "when", "date",
     "transfer", "custody", "if", "trustee", "unavailable", "for", "days",
     "default", "writing", "mode",
+    "require", "check", "in", "every",
 })
 
 OPERATORS = (">=", "<=", "==", "!=", ">", "<", "=")

@@ -36,6 +36,17 @@ services:
         sync: false
       - key: ALAALA_ADMIN_PASSWORD
         sync: false
+      - key: ALAALA_PUBLIC_APP_URL      # used in beneficiary invitation links
+        value: https://alaala-nine.vercel.app
+      # Invitation emails (optional). Without them the owner copies the link instead.
+      # Brevo free tier: set ALAALA_EMAIL_PROVIDER=brevo, ALAALA_EMAIL_FROM (a verified sender)
+      # and ALAALA_BREVO_API_KEY in the Render dashboard.
+      - key: ALAALA_EMAIL_PROVIDER
+        sync: false
+      - key: ALAALA_EMAIL_FROM
+        sync: false
+      - key: ALAALA_BREVO_API_KEY
+        sync: false
       - key: ALAALA_CORS_ORIGINS        # your Vercel URL, e.g. https://alaala.vercel.app
         sync: false
       - key: ALAALA_CORS_ORIGIN_REGEX   # allows Vercel preview deployments of this project

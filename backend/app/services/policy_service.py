@@ -30,8 +30,16 @@ def preview_dict(cp: CompiledPolicy, diagnostics: list | None = None) -> dict:
         "prolog_facts": cp.facts,
         "warnings": list(cp.ir.warnings),
         "diagnostics": [d.to_dict() for d in (diagnostics or [])],
+        "tokens": _tokens(cp.source),
         "source_hash": cp.source_hash,
     }
+
+
+def _tokens(source: str) -> list[dict]:
+    """The lexer's output, for the compiler-pipeline view (NEWLINE/INDENT/DEDENT included)."""
+    from app.policy_language.lexer.lexer import tokenize
+    return [{"type": t.type.value if hasattr(t.type, "value") else str(t.type), "value": t.value,
+             "line": t.line, "column": t.column} for t in tokenize(source)]
 
 
 def analyze(db: Session, owner: m.Owner, cp: CompiledPolicy, today) -> list:

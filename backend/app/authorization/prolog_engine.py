@@ -168,6 +168,13 @@ class PrologEngine:
             steps.append({"step": kind, "ok": result == "ok", "line": int(line), "fact": fact})
         return steps, decision == "allow"
 
+    def checkin(self, facts: str, today: date) -> dict:
+        lines = self._run_raw(facts, f"q_checkin({prolog_date(today)})")
+        parts = lines[0].split("\t") if len(lines) == 1 else []
+        if len(parts) != 3 or parts[0] not in ("ok", "due_soon", "overdue", "never", "not_required"):
+            raise AuthorizationUnavailable("malformed check-in status")
+        return {"status": parts[0], "days_since": int(parts[1]), "interval": int(parts[2])}
+
     def custodian(self, facts: str, today: date) -> str:
         lines = self._run_raw(facts, f"q_custodian({prolog_date(today)})")
         if len(lines) != 1:

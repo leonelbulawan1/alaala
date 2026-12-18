@@ -213,3 +213,30 @@ underlined in the editor and marked in the gutter.
 **Why both static and dynamic analysis?** The analyzer only sees the program text, so it can prove things like
 "line 5 repeats line 3". Whether a `tagged "celebration"` denial affects a `tagged "family"` grant depends on the
 DATA (which entries carry both tags), so that is shown by the impact analysis, which runs Prolog on real facts.
+
+## 14. New: Beneficiary invitations by email
+
+**Simple.** The owner types the beneficiary's email. MMK emails them a link; they choose their own password and
+are signed in. The owner never knows their password.
+
+**Technical.** `invite_service.create` makes a random 256-bit token (`secrets.token_urlsafe(32)`), stores only its
+SHA-256, and sends it through `email_service` (Brevo HTTPS API or SMTP, configured by environment variables). The
+link is single-use, expires after 7 days, and sending a new one revokes the old one. If email is not configured,
+the owner gets the link to send by text or Messenger. Tests: `tests/integration/test_invites.py`.
+
+## 15. New: Proof of life — the language grows
+
+**Simple.** The owner can write `require check in every 30 days`. A dashboard button says "I'm okay". If they go
+quiet, the trustee and administrator see it as overdue. It never opens anything by itself.
+
+**Technical.** A language extension end to end: 4 new keywords (lexer), `checkin_stmt` (EBNF), `parse_checkin`
+(parser), a 1–365 range check (interpreter), `checkin_interval(30).` (compiler), and `checkin_status/4` (Prolog).
+Prolog unit tests prove an overdue check-in releases nothing.
+
+## 16. New: Compiler pipeline view
+
+**Simple.** On the Legacy policy page the tabs follow the compiler: *1 · Tokens* (lexer output, including INDENT
+and DEDENT), *2 · Syntax tree* (the parser's AST drawn as a tree with line:column), *3 · Prolog facts* (compiler output).
+
+**Demo.** Validate → 1 · Tokens → point at the black INDENT/DEDENT chips ("this is how indentation becomes
+structure") → 2 · Syntax tree → ProtocolDecl → PermissionRule → SelectorNode.

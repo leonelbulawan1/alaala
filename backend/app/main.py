@@ -26,7 +26,7 @@ log = logging.getLogger("alaala")
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="Alaala – My Personal AI Diary",
+        title="MMK – Maalaala Mo Kaya · My Personal AI Diary",
         version="1.0.0",
         description="CS 413 Programming Languages final project. Access decisions are made by SWI-Prolog; "
                     "the legacy policy language compiles to Prolog facts.",

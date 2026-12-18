@@ -1,4 +1,6 @@
-# Alaala – My Personal AI Diary
+# MMK – Maalaala Mo Kaya · My Personal AI Diary
+
+> Formerly "Alaala". Internal identifiers (the `ALAALA_` environment variables, the `alaala` repository and service names) keep the old name so existing deployments keep working.
 
 **CS 413 – Programming Languages · Final Project**
 Sorsogon State University – Bulan Campus · College of Information and Communications Technology

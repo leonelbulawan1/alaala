@@ -1,12 +1,13 @@
 import { useState } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { homeFor, useAuth } from '../hooks/useAuth'
 import { Logo } from '../components/common/Logo'
 import { Alert, Button, Disclaimer, Field, Input, Select } from '../components/common/ui'
-import { ApiError } from '../services/api'
+import { ApiError, get, post } from '../services/api'
 import { cx } from '../utils/format'
 
 const signInSchema = z.object({
@@ -19,12 +20,12 @@ function AuthShell({ children, title, subtitle }: { children: React.ReactNode; t
   return (
     <div className="min-h-dvh grid lg:grid-cols-[1fr_1fr]">
       <div className="hidden lg:flex flex-col justify-between bg-wine-800 text-white p-12">
-        <Link to="/" className="flex items-center gap-2.5"><span className="display text-[22px]">Alaala</span></Link>
+        <Link to="/" className="flex items-center gap-2.5"><span className="display text-[22px]">Maalaala Mo Kaya</span></Link>
         <div>
           <p className="display text-[34px] leading-tight max-w-md">“Memories are kept by the people who are trusted with them.”</p>
           <p className="mt-4 text-white/70 text-[14px] max-w-md">Access to every entry is decided by the owner’s written policy and enforced on the server.</p>
         </div>
-        <p className="text-[12px] text-white/60 max-w-md">Letter of Wishes is a personal message and is not a legally valid will or legal document. Alaala is an academic software project and does not provide legal advice.</p>
+        <p className="text-[12px] text-white/60 max-w-md">Letter of Wishes is a personal message and is not a legally valid will or legal document. MMK – Maalaala Mo Kaya is an academic software project and does not provide legal advice.</p>
       </div>
       <div className="flex flex-col px-4 sm:px-8">
         <div className="h-16 flex items-center lg:hidden"><Logo /></div>
@@ -142,6 +143,65 @@ export function Register() {
         <Button type="submit" loading={isSubmitting} className="mt-1 h-11">Create diary</Button>
       </form>
       <p className="mt-6 text-[13.5px] text-muted">Already have one? <Link className="text-wine-700 underline underline-offset-2" to="/signin">Sign in</Link></p>
+    </AuthShell>
+  )
+}
+
+const inviteSchema = z.object({
+  password: z.string().min(10, 'Use at least 10 characters')
+    .refine((p) => !(p.toLowerCase() === p && /^[a-z]+$/.test(p)), 'Mix letters with numbers or symbols'),
+  confirm: z.string(),
+}).refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'The passwords do not match' })
+type InviteValues = z.infer<typeof inviteSchema>
+
+/** A beneficiary opens the emailed link and chooses their own password. */
+export function AcceptInvite() {
+  const { token = '' } = useParams()
+  const { adoptToken } = useAuth()
+  const navigate = useNavigate()
+  const info = useQuery({
+    queryKey: ['invite', token],
+    queryFn: () => get<{ display_name: string; owner_name: string; email: string; expires_at: string }>(`/api/auth/invites/${encodeURIComponent(token)}`),
+    retry: false,
+  })
+  const [error, setError] = useState<string | null>(null)
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<InviteValues>({ resolver: zodResolver(inviteSchema) })
+
+  const onSubmit = async (v: InviteValues) => {
+    setError(null)
+    try {
+      const t = await post<{ access_token: string; role: 'beneficiary'; display_name: string }>(`/api/auth/invites/${encodeURIComponent(token)}/accept`, { password: v.password })
+      adoptToken(t)
+      navigate('/portal', { replace: true })
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not create your account.')
+    }
+  }
+
+  if (info.isLoading) return <AuthShell title="Opening your invitation" subtitle="One moment…"><p className="text-muted">Checking the link…</p></AuthShell>
+  if (info.error || !info.data) {
+    return (
+      <AuthShell title="This link no longer works" subtitle="Invitation links work once and expire after a few days.">
+        <Alert tone="warn">Ask the person who invited you to send a new invitation. If you already created your password, sign in instead.</Alert>
+        <Link to="/signin?as=beneficiary" className="mt-6 inline-block text-wine-700 underline underline-offset-2">Go to sign in</Link>
+      </AuthShell>
+    )
+  }
+  const d = info.data
+  return (
+    <AuthShell title={`Welcome, ${d.display_name.split(' ')[0]}`} subtitle={`${d.owner_name} has trusted you with their memories.`}>
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+        {error && <Alert tone="bad">{error}</Alert>}
+        <Field label="Your email" htmlFor="inv_email"><Input id="inv_email" type="email" value={d.email} readOnly autoComplete="username" /></Field>
+        <Field label="Create a password" htmlFor="inv_pw" error={errors.password?.message} hint="At least 10 characters, with a number or symbol. Only you will know it.">
+          <Input id="inv_pw" type="password" autoComplete="new-password" aria-invalid={!!errors.password} {...register('password')} />
+        </Field>
+        <Field label="Confirm password" htmlFor="inv_pw2" error={errors.confirm?.message}>
+          <Input id="inv_pw2" type="password" autoComplete="new-password" aria-invalid={!!errors.confirm} {...register('confirm')} />
+        </Field>
+        <Button type="submit" loading={isSubmitting} className="mt-1 h-11">Create my account</Button>
+        <p className="text-[12.5px] text-muted">What you can see is decided by {d.owner_name}’s written instructions and enforced on the server.</p>
+      </form>
     </AuthShell>
   )
 }

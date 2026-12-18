@@ -42,6 +42,8 @@ def compile_ir(ir: PolicyIR) -> str:
         lines.append(f"custody_transfer({prolog_quote(ir.custody.successor)}, {ir.custody.days}).")
     if ir.default_writing_mode:
         lines.append(f"default_writing_mode({ir.default_writing_mode}).")
+    if ir.checkin_days:
+        lines.append(f"checkin_interval({ir.checkin_days}).")
     # Provenance: which line of the owner's policy each rule came from (used by explain/6).
     for fact, line in ir.provenance:
         lines.append(f"policy_line({fact}, {line}).")

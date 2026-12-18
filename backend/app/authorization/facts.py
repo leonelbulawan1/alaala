@@ -37,6 +37,7 @@ class KnowledgeBase:
     trustee: str | None = None
     trustee_unavailable_since: date | None = None
     policy_facts: str = ""
+    last_checkin: date | None = None
     extra: tuple[str, ...] = field(default_factory=tuple)
 
     def runtime_facts(self) -> str:
@@ -55,6 +56,8 @@ class KnowledgeBase:
             lines.extend(f"entry_topic({q(e.id)}, {q(t)})." for t in e.topics)
             if e.id in self.trusted_entry_ids:
                 lines.append(f"integrity_ok({q(e.id)}).")
+        if self.last_checkin:
+            lines.append(f"last_checkin({prolog_date(self.last_checkin)}).")
         if self.trustee:
             lines.append(f"trustee({q(self.trustee)}).")
             if self.trustee_unavailable_since:

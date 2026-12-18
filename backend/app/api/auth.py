@@ -8,7 +8,7 @@ from app.database import models as m
 from app.database.session import get_db
 from app.domain.models.people import validate_handle
 from app.exceptions import ValidationFailed
-from app.schemas import ChangePasswordIn, LoginIn, RegisterOwnerIn, TokenOut
+from app.schemas import AcceptInviteIn, ChangePasswordIn, LoginIn, RegisterOwnerIn, TokenOut
 from app.security.auth import (Identity, authenticate, client_key, create_token, current_identity,
                                limiter, set_password, verify_password)
 from app.services.common import audit
@@ -95,3 +95,20 @@ def change_password(body: ChangePasswordIn, request: Request, identity: Identity
     audit(db, "auth.password_changed", actor=user, outcome="allow")
     db.commit()
     return TokenOut(access_token=create_token(user), role=user.role, display_name=_display_name(db, user))
+
+
+@router.get("/invites/{token}")
+def invite_details(token: str, request: Request, db: Session = Depends(get_db)):
+    """Who invited whom (shown on the 'create your password' page)."""
+    from app.services import invite_service
+    limiter.check(client_key(request, "invite"), get_settings().login_rate_limit_per_minute * 3)
+    return invite_service.describe(db, token)
+
+
+@router.post("/invites/{token}/accept", response_model=TokenOut, status_code=201)
+def accept_invite(token: str, body: AcceptInviteIn, request: Request, db: Session = Depends(get_db)):
+    """The beneficiary chooses their own password; the account is created and signed in."""
+    from app.services import invite_service
+    limiter.check(client_key(request, "invite"), get_settings().login_rate_limit_per_minute * 3)
+    user = invite_service.accept(db, token, body.password)
+    return TokenOut(access_token=create_token(user), role="beneficiary", display_name=_display_name(db, user))

@@ -3,7 +3,7 @@ import { cx } from '../../utils/format'
 
 const KEYWORDS = new Set(['protocol', 'may', 'not', 'see', 'existence', 'of', 'read', 'summary', 'verbatim', 'full', 'text',
   'entries', 'mentioning', 'tagged', 'about', 'all', 'release', 'letter', 'to', 'when', 'date', 'transfer', 'custody',
-  'if', 'trustee', 'unavailable', 'for', 'days', 'default', 'writing', 'mode'])
+  'if', 'trustee', 'unavailable', 'for', 'days', 'default', 'writing', 'mode', 'require', 'check', 'in', 'every'])
 
 /** Display-only highlighter (the real lexer runs on the server). */
 export function highlight(line: string): ReactNode[] {

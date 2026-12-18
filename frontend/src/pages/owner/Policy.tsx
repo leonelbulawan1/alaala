@@ -5,6 +5,7 @@ import { ApiError, get, post } from '../../services/api'
 import type { Diagnostic, PoliciesResponse, PolicyImpact, PolicyPreview, PolicyStatement, PolicyVersion } from '../../types/api'
 import { Alert, Badge, Button, Card, CardHeader, PageHeader, Spinner } from '../../components/common/ui'
 import { PolicyEditor } from '../../components/policies/PolicyEditor'
+import { SyntaxTree, TokenStream } from '../../components/policies/CompilerView'
 import { cx, formatDate, formatDateTime, LEVEL_LABEL } from '../../utils/format'
 
 const STARTER = `protocol maria:
@@ -18,16 +19,18 @@ transfer custody to adam_jr
 if trustee unavailable for 90 days
 
 default writing mode: light_fix
+
+require check in every 30 days
 `
 
 function StatementCard({ s }: { s: PolicyStatement }) {
-  const label = { protocol: 'Protocol', release: 'Letter release', custody: 'Custody transfer', default_writing_mode: 'Default writing mode' }[s.type]
+  const label = { protocol: 'Protocol', release: 'Letter release', custody: 'Custody transfer', default_writing_mode: 'Default writing mode', checkin: 'Proof of life' }[s.type]
   return (
     <li className="rounded-lg border border-line px-3.5 py-3 text-[13.5px]">
       <p className="eyebrow mb-1">{label}</p>
       {s.type === 'protocol' && (<><p className="font-medium">@{s.beneficiary}</p><ul className="mt-1 space-y-0.5 text-muted">{s.rules?.map((r) => <li key={r}>{r}</li>)}</ul></>)}
       {s.type === 'release' && <p>{s.meaning}</p>}
-      {s.type === 'custody' && <p>{s.meaning}</p>}
+      {(s.type === 'custody' || s.type === 'checkin') && <p>{s.meaning}</p>}
       {s.type === 'default_writing_mode' && <p className="font-mono">{s.mode}</p>}
     </li>
   )
@@ -88,7 +91,7 @@ export default function Policy() {
   const [source, setSource] = useState('')
   const [result, setResult] = useState<PolicyPreview | null>(null)
   const [syntaxError, setSyntaxError] = useState<ApiError | null>(null)
-  const [tab, setTab] = useState<'statements' | 'prolog' | 'ast'>('statements')
+  const [tab, setTab] = useState<'statements' | 'tokens' | 'ast' | 'prolog'>('statements')
   const [viewing, setViewing] = useState<PolicyVersion | null>(null)
 
   useEffect(() => { if (data && !source) setSource(data.active?.source ?? STARTER) }, [data, source])
@@ -118,7 +121,7 @@ export default function Policy() {
   return (
     <>
       <PageHeader eyebrow="Legacy policy" title="Your access instructions"
-        description="Written in Alaala’s policy language. It is lexed, parsed by a recursive-descent parser, checked, and compiled into Prolog facts. Invalid policies are never activated."
+        description="Written in MMK’s policy language. It is lexed, parsed by a recursive-descent parser, checked, and compiled into Prolog facts. Invalid policies are never activated."
         actions={data.active && <Badge tone={frozen ? 'warn' : 'ok'}>{frozen ? <><Lock className="size-3" /> Frozen · v{data.active.version}</> : <>Active · v{data.active.version}</>}</Badge>} />
       {frozen && <div className="mb-5"><Alert tone="warn" title="Policy frozen">After the death trigger the policy is preserved exactly as it was. Access continues to follow version {data.active?.version}.</Alert></div>}
 
@@ -136,7 +139,7 @@ export default function Policy() {
             )}
             {activate.isSuccess && <div className="mt-3"><Alert tone="ok">Activated as version {activate.data.version}.</Alert></div>}
             {!frozen && (
-              <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button variant="secondary" onClick={() => validate.mutate()} loading={validate.isPending}><CheckCircle2 className="size-4" /> Validate</Button>
                 <Button variant="secondary" onClick={() => impact.mutate()} loading={impact.isPending} disabled={!dirty}><ScanSearch className="size-4" /> Preview impact</Button>
                 <Button onClick={() => window.confirm('Activate this policy? It replaces the current version for every future request.') && activate.mutate()}
@@ -159,17 +162,19 @@ when date >= YYYY-MM-DD
 transfer custody to <name>
 if trustee unavailable for <N> days
 
-default writing mode: verbatim | light_fix | review`}</pre>
+default writing mode: verbatim | light_fix | review
+
+require check in every <N> days             # proof of life: alerts, never releases`}</pre>
           </details>
         </div>
 
         <div className="flex flex-col gap-6 min-w-0">
           <Card>
-            <div role="tablist" className="flex gap-1 border-b border-line px-3 pt-3">
-              {(['statements', 'prolog', 'ast'] as const).map((t) => (
+            <div role="tablist" aria-label="Compiler stages" className="flex gap-1 overflow-x-auto border-b border-line px-3 pt-3">
+              {(['statements', 'tokens', 'ast', 'prolog'] as const).map((t) => (
                 <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                  className={cx('-mb-px border-b-2 px-3 pb-2.5 text-[13.5px] font-medium', tab === t ? 'border-wine-600 text-wine-700' : 'border-transparent text-muted hover:text-ink')}>
-                  {t === 'statements' ? 'Parsed statements' : t === 'prolog' ? 'Prolog facts' : 'Syntax tree'}
+                  className={cx('-mb-px shrink-0 border-b-2 px-3 pb-2.5 text-[13.5px] font-medium', tab === t ? 'border-wine-600 text-wine-700' : 'border-transparent text-muted hover:text-ink')}>
+                  {{ statements: 'Meaning', tokens: '1 · Tokens', ast: '2 · Syntax tree', prolog: '3 · Prolog facts' }[t]}
                 </button>
               ))}
             </div>
@@ -180,7 +185,8 @@ default writing mode: verbatim | light_fix | review`}</pre>
                 if (!statements) return <p className="text-sm text-muted">Validate the policy to preview what it means.</p>
                 if (tab === 'statements') return <ul className="space-y-2">{statements.map((s, i) => <StatementCard key={i} s={s} />)}</ul>
                 if (tab === 'prolog') return <pre className="code-block">{facts}</pre>
-                return <pre className="code-block max-h-[420px]">{JSON.stringify(result?.ast ?? null, null, 2) ?? 'Validate to see the tree.'}</pre>
+                if (tab === 'tokens') return result?.tokens ? <TokenStream tokens={result.tokens} /> : <p className="text-sm text-muted">Click Validate to run the lexer.</p>
+                return <SyntaxTree ast={result?.ast} />
               })()}
             </div>
           </Card>

@@ -12,11 +12,11 @@ from sqlalchemy.orm import Session
 from app.database import models as m
 from app.database.session import get_db
 from app.exceptions import NotFound, PolicyFrozen, ValidationFailed
-from app.schemas import (BeneficiaryIn, BeneficiaryLoginIn, EntryIn, OwnerSettingsIn, PolicyIn, PreviewIn, RevisionIn,
+from app.schemas import (BeneficiaryIn, InviteIn, BeneficiaryLoginIn, EntryIn, OwnerSettingsIn, PolicyIn, PreviewIn, RevisionIn,
                          TrusteeIn)
 from app.security.auth import Identity, require_owner, set_password
 from app.services import authorization_service as authz
-from app.services import policy_service, vault_service
+from app.services import email_service, invite_service, policy_service, vault_service
 from app.services.common import audit, today
 from app.writing_modes.modes import describe_modes
 
@@ -72,8 +72,30 @@ def dashboard(identity: Identity = Depends(require_owner), db: Session = Depends
                    "updated_at": policy.created_at.isoformat() if policy else None},
         "integrity": {"valid": report.valid, "record_count": len(report.checks),
                       "last_verified_at": vr.last_verified_at.isoformat() if vr and vr.last_verified_at else None},
+        "checkin": _checkin_out(db, owner),
         "today": today(db).isoformat(),
     }
+
+
+def _checkin_out(db: Session, owner: m.Owner) -> dict | None:
+    from app.exceptions import AuthorizationUnavailable
+    try:
+        st = authz.checkin_status(db, owner, today(db))
+    except AuthorizationUnavailable:
+        return None
+    due = owner.last_check_in + timedelta(days=st["interval"]) if owner.last_check_in and st["interval"] else None
+    return st | {"last_check_in": owner.last_check_in.isoformat() if owner.last_check_in else None,
+                 "due_on": due.isoformat() if due else None}
+
+
+@router.post("/owner/check-in", tags=["Proof of life"])
+def check_in(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    """The owner confirms they are well. Prolog's checkin_status/4 then reports ok."""
+    owner = _alive(identity)
+    owner.last_check_in = today(db)
+    audit(db, "owner.check_in", owner_id=owner.id, actor=identity.user, outcome="info")
+    db.commit()
+    return {"checkin": _checkin_out(db, owner)}
 
 
 @router.patch("/owner/settings")
@@ -188,9 +210,10 @@ def list_beneficiaries(identity: Identity = Depends(require_owner), db: Session 
             "releases": [{"title": r.title, "release_date": r.release_date.isoformat()}
                          for r in releases if r.beneficiary_handle == b.handle],
             "custody_successor": bool(custody and custody.successor_handle == b.handle),
+            "invite": None if b.user_id else invite_service.pending(db, b),
         })
     trustee = db.query(m.Trustee).filter_by(owner_id=owner.id).one_or_none()
-    return {"beneficiaries": out,
+    return {"beneficiaries": out, "email_configured": email_service.is_configured(),
             "trustee": {"handle": trustee.handle, "display_name": trustee.display_name, "contact": trustee.contact,
                         "unavailable_since": trustee.unavailable_since.isoformat()
                         if trustee.unavailable_since else None} if trustee else None,
@@ -204,9 +227,9 @@ def add_beneficiary(body: BeneficiaryIn, identity: Identity = Depends(require_ow
     if db.query(m.Beneficiary).filter_by(owner_id=owner.id, handle=body.handle).first():
         raise ValidationFailed("dup", public_message="A beneficiary with that handle already exists.")
     user_id = None
-    if body.email:
-        if not body.password:
-            raise ValidationFailed("pw", public_message="Set an initial password for the beneficiary's login.")
+    if body.email and db.query(m.User).filter_by(email=body.email.lower()).first():
+        raise ValidationFailed("email", public_message="An account with that email already exists.")
+    if body.email and body.password:  # owner sets an initial password directly (older flow)
         if db.query(m.User).filter_by(email=body.email.lower()).first():
             raise ValidationFailed("email", public_message="An account with that email already exists.")
         user = m.User(email=body.email.lower(), password_hash="!", role="beneficiary")
@@ -219,7 +242,27 @@ def add_beneficiary(body: BeneficiaryIn, identity: Identity = Depends(require_ow
     db.add(b)
     audit(db, "beneficiary.registered", owner_id=owner.id, actor=identity.user, outcome="allow", handle=body.handle)
     db.commit()
-    return {"id": b.id, "handle": b.handle}
+    out: dict = {"id": b.id, "handle": b.handle}
+    if body.email and not body.password:  # invite by email: they choose their own password
+        inv, link = invite_service.create(db, owner, b, body.email, identity.user)
+        out["invite"] = {"link": link, "delivery": inv.delivery, "email": inv.email,
+                         "expires_at": inv.expires_at.isoformat()}
+    return out
+
+
+@router.post("/beneficiaries/{beneficiary_id}/invite", tags=["Beneficiaries"])
+def invite_beneficiary(beneficiary_id: str, body: InviteIn, identity: Identity = Depends(require_owner),
+                       db: Session = Depends(get_db)):
+    """Send (or re-send) an email invitation. Earlier unused links stop working."""
+    owner = _alive(identity)
+    b = db.get(m.Beneficiary, beneficiary_id)
+    if not b or b.owner_id != owner.id:
+        raise NotFound("beneficiary")
+    email = body.email or (invite_service.pending(db, b) or {}).get("email")
+    if not email:
+        raise ValidationFailed("email", public_message="Enter the beneficiary's email address.")
+    inv, link = invite_service.create(db, owner, b, email, identity.user)
+    return {"link": link, "delivery": inv.delivery, "email": inv.email, "expires_at": inv.expires_at.isoformat()}
 
 
 @router.post("/beneficiaries/{beneficiary_id}/revoke", tags=["Beneficiaries"])
