@@ -23,7 +23,11 @@ def ensure_admin(db) -> str:
         return "admin: not configured (set ALAALA_ADMIN_EMAIL and ALAALA_ADMIN_PASSWORD)"
     from app.security.auth import set_password
     email = s.admin_email.strip().lower()
-    if db.query(m.User).filter_by(email=email).first():
+    existing = db.query(m.User).filter_by(email=email).first()
+    if existing:
+        if existing.role != "admin":
+            return (f"admin: WARNING {email} is already used by a {existing.role} account, so no administrator "
+                    "was created. Set ALAALA_ADMIN_EMAIL to a different email address.")
         return f"admin: {email} already exists"
     user = m.User(email=email, password_hash="!", role="admin")
     set_password(user, s.admin_password)
