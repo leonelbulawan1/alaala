@@ -41,7 +41,7 @@ LEVELS = ("existence", "summary", "verbatim")
 WINDOWS_DEFAULTS = (r"C:\Program Files\swipl\bin\swipl.exe", r"C:\Program Files (x86)\swipl\bin\swipl.exe")
 FACTS_HEADER = (":- discontiguous entry/3, entry_title/2, entry_tag/2, entry_mentions/2, "
                 "entry_topic/2, integrity_ok/1, protocol/1, allow/3, deny/3, release/3, "
-                "beneficiary/1.\n")
+                "beneficiary/1, policy_line/2.\n")
 
 
 def prolog_date(d: date) -> str:
@@ -128,6 +128,19 @@ class PrologEngine:
             result[entry_id] = level
         return result
 
+    def access_matrix(self, facts: str, today: date) -> dict[str, dict[str, str]]:
+        """{beneficiary: {entry_id: highest level}} for every registered beneficiary."""
+        lines = self._run_raw(facts, f"q_access_matrix({prolog_date(today)})")
+        if not lines or lines[0] != "BEGIN" or lines[-1] != "END":
+            raise AuthorizationUnavailable("malformed access matrix")
+        out: dict[str, dict[str, str]] = {}
+        for ln in lines[1:-1]:
+            parts = ln.split("\t")
+            if len(parts) != 3 or parts[2] not in LEVELS:
+                raise AuthorizationUnavailable("malformed matrix row")
+            out.setdefault(parts[0], {})[parts[1]] = parts[2]
+        return out
+
     def permitted(self, facts: str, beneficiary: str, entry_id: str, level: str, today: date) -> bool:
         if level not in LEVELS:
             return False
@@ -136,6 +149,24 @@ class PrologEngine:
         if lines not in (["allow"], ["deny"]):
             raise AuthorizationUnavailable("malformed decision")
         return lines == ["allow"]
+
+    def explain(self, facts: str, beneficiary: str, entry_id: str, level: str,
+                today: date) -> tuple[list[dict], bool]:
+        """Proof trace from explain/6: the steps Prolog checked and its decision."""
+        if level not in LEVELS:
+            raise AuthorizationUnavailable("bad level")
+        lines = self._run_raw(facts, f"q_explain({prolog_quote(beneficiary)}, {prolog_quote(entry_id)}, "
+                                     f"{level}, {prolog_date(today)})")
+        if len(lines) < 3 or lines[0] != "BEGIN" or lines[-1] != "END" or not lines[-2].startswith("DECISION\t"):
+            raise AuthorizationUnavailable("malformed explanation")
+        decision = lines[-2].split("\t", 1)[1]
+        if decision not in ("allow", "deny"):
+            raise AuthorizationUnavailable("malformed decision")
+        steps = []
+        for ln in lines[1:-2]:
+            kind, result, line, fact = ln.split("\t", 3)
+            steps.append({"step": kind, "ok": result == "ok", "line": int(line), "fact": fact})
+        return steps, decision == "allow"
 
     def custodian(self, facts: str, today: date) -> str:
         lines = self._run_raw(facts, f"q_custodian({prolog_date(today)})")

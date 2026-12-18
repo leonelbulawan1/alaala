@@ -169,3 +169,47 @@ only, so its text is never searched or sent to the model.
 * *Why not PySwip?* — See `docs/PROLOG_RULES.md` §4: isolation per request and no native-binding issues on Windows.
 * *Why can't you just UPDATE a row?* — Try it: `sqlite3 backend/alaala.db "update diary_entries set title='x'"` →
   `diary_entries is append-only`.
+
+---
+
+## 11. New: Access map with time travel
+
+**Simple.** One screen shows every beneficiary × every entry, coloured by what Prolog allows. Pick any date — the
+letter for Maria stays sealed on 30 April 2040 and opens on 1 May 2040. Click a cell to see the proof.
+
+**Technical.** `GET /api/authorization/matrix?on=YYYY-MM-DD` runs ONE Prolog query, `q_access_matrix/1`, that
+enumerates `beneficiary(B)` × `max_level(B, E, Today, L)`. `Today` is just a parameter of `permitted/4`, so temporal
+reasoning needs no special code. The preview date never changes real access (`test_time_travel_is_preview_only`).
+Milestone chips come from the active policy's `release/3` dates and the custody rule.
+
+**Demo.** Owner → Access map → click *2040-05-01 · "To my daughter" opens for maria* → Maria's letter cell turns
+*Full* → click it → proof shows *Letter release ✓, Policy line 5*. Click *Day before* → the same proof flips to *No*.
+
+**Point to:** `backend/prolog/queries/queries.pl` (`q_access_matrix`), `backend/app/api/owner.py` (`access_matrix`),
+`frontend/src/pages/owner/AccessMap.tsx`.
+
+## 12. New: Policy impact analysis ("what-if")
+
+**Simple.** Before activating a new policy, the owner presses *Preview impact* and sees exactly who gains or loses
+access to which entry. Nothing is activated.
+
+**Technical.** `POST /api/policies/impact` compiles the draft (lexer → parser → interpreter → compiler), swaps the
+draft facts into a copy of the knowledge base (`draft_knowledge_base`, an immutable `dataclasses.replace`), asks
+Prolog for both matrices and diffs them. Compile-time errors stop it with line/column like *Validate*.
+
+**Demo.** Legacy policy → add `  may not read summary of entries tagged "celebration"` under Maria → *Preview
+impact* → "Maria Santos · Maria's graduation · Summary → Existence only" (deny beats allow, before activation).
+
+## 13. New: Static analysis pass (compiler warnings)
+
+**Simple.** Like a real compiler, the policy language now warns about rules that are legal but probably mistakes.
+
+**Technical.** `backend/app/policy_language/analysis.py` — a pure pass over the immutable AST after interpretation.
+Codes: **W001** duplicate rule · **W002** redundant grant (a higher or wider grant already covers it) · **W003** grant
+overridden by a denial (fully or partly) · **W004** registered beneficiary with no access (custody successors
+excepted) · **W005** release date already passed · **I001** verbatim access to all entries. Warning lines are
+underlined in the editor and marked in the gutter.
+
+**Why both static and dynamic analysis?** The analyzer only sees the program text, so it can prove things like
+"line 5 repeats line 3". Whether a `tagged "celebration"` denial affects a `tagged "family"` grant depends on the
+DATA (which entries carry both tags), so that is shown by the impact analysis, which runs Prolog on real facts.

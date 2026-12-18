@@ -42,6 +42,9 @@ def compile_ir(ir: PolicyIR) -> str:
         lines.append(f"custody_transfer({prolog_quote(ir.custody.successor)}, {ir.custody.days}).")
     if ir.default_writing_mode:
         lines.append(f"default_writing_mode({ir.default_writing_mode}).")
+    # Provenance: which line of the owner's policy each rule came from (used by explain/6).
+    for fact, line in ir.provenance:
+        lines.append(f"policy_line({fact}, {line}).")
     return "\n".join(lines) + "\n"
 
 
@@ -70,3 +73,12 @@ if trustee unavailable for 90 days
 
 default writing mode: light_fix
 """
+
+
+def provenance_facts(source: str, registered_beneficiaries: Iterable[str]) -> str:
+    """policy_line/2 facts for a policy compiled before provenance existed."""
+    try:
+        cp = compile_policy(source, registered_beneficiaries)
+    except Exception:  # an old stored policy that no longer compiles: explain without line numbers
+        return ""
+    return "".join(ln + "\n" for ln in cp.facts.splitlines() if ln.startswith("policy_line("))

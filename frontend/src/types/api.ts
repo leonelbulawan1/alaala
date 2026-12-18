@@ -104,8 +104,30 @@ export interface PolicyPreview {
   ast: unknown
   prolog_facts: string
   warnings: string[]
+  diagnostics?: Diagnostic[]
   source_hash: string
 }
+
+export interface Diagnostic { code: string; severity: 'warning' | 'info'; line: number; message: string }
+
+export type AccessLevel = 'existence' | 'summary' | 'verbatim'
+
+export interface AccessMatrix {
+  on: string
+  today: string
+  beneficiaries: { handle: string; name: string; relationship: string }[]
+  entries: { id: string; title: string; entry_date: string; entry_type: string }[]
+  cells: Record<string, Record<string, AccessLevel>>
+  milestones: { date: string; label: string }[]
+  policy_version: number | null
+}
+
+export interface ImpactChange {
+  beneficiary: string; name: string; entry_id: string; title: string; entry_date: string
+  before: AccessLevel | 'none'; after: AccessLevel | 'none'; direction: 'gained' | 'lost'
+}
+
+export interface PolicyImpact { on: string; changes: ImpactChange[]; gained: number; lost: number; diagnostics: Diagnostic[] }
 
 export interface PolicyVersion {
   version: number

@@ -111,3 +111,49 @@ test(no_custody_ops_while_alive, [fail]) :-
     may_manage_custody(atty_reyes, op(verify_integrity, date(2042,1,1))).
 
 :- end_tests(freeze_and_custody).
+
+% ---------------- explanations (proof traces) ----------------
+policy_line(allow(maria, summary, tagged(family)), 3).
+policy_line(deny(maria, summary, tagged(private)), 5).
+policy_line(release('To my daughter', maria, date(2040,5,1)), 7).
+
+:- begin_tests(explain).
+
+test(explain_allow_names_the_rule_and_line) :-
+    today(T), explain(maria, e_fiesta, summary, T, Steps, D),
+    D == allow,
+    memberchk(step(grant, ok, allow(maria, summary, tagged(family)), 3), Steps).
+test(explain_deny_beats_allow) :-
+    today(T), explain(maria, e_conflict, summary, T, Steps, D),
+    D == deny,
+    memberchk(step(grant, ok, _, 3), Steps),
+    memberchk(step(denied, fail, deny(maria, summary, tagged(private)), 5), Steps).
+test(explain_sealed_letter_before_release) :-
+    explain(maria, e_letter, verbatim, date(2040,4,30), Steps, D),
+    D == deny,
+    memberchk(step(release_pending, fail, _, 7), Steps),
+    memberchk(step(sealed, fail, _, 7), Steps).
+test(explain_released_letter) :-
+    explain(maria, e_letter, verbatim, date(2040,5,1), Steps, D),
+    D == allow,
+    memberchk(step(release, ok, _, 7), Steps).
+test(explain_no_protocol) :-
+    today(T), explain(stranger, e_fiesta, existence, T, Steps, D),
+    D == deny,
+    memberchk(step(has_protocol, fail, none, 0), Steps),
+    memberchk(step(no_grant, fail, none, 0), Steps).
+test(explain_level_too_low) :-
+    today(T), explain(maria, e_mention, summary, T, Steps, D),
+    D == deny,
+    memberchk(step(grant_too_low, fail, allow(maria, existence, mentioning(maria)), 0), Steps).
+test(explain_tampered_entry) :-
+    today(T), explain(maria, e_tampered, summary, T, Steps, D),
+    D == deny,
+    memberchk(step(integrity, fail, none, 0), Steps).
+test(explanation_always_agrees_with_permitted) :-
+    today(T),
+    forall(( member(B, [maria, stranger, adam_jr]), entry(E, _, _), level_rank(L, _) ),
+           ( explain(B, E, L, T, _, D),
+             ( permitted(B, E, L, T) -> D == allow ; D == deny ) )).
+
+:- end_tests(explain).

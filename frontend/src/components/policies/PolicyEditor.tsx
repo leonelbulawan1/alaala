@@ -25,7 +25,7 @@ export function highlight(line: string): ReactNode[] {
   return out
 }
 
-export function PolicyEditor({ value, onChange, errorLine, readOnly }: { value: string; onChange: (v: string) => void; errorLine?: number | null; readOnly?: boolean }) {
+export function PolicyEditor({ value, onChange, errorLine, readOnly, marks }: { value: string; onChange: (v: string) => void; errorLine?: number | null; readOnly?: boolean; marks?: Record<number, string> }) {
   const preRef = useRef<HTMLPreElement>(null)
   const gutterRef = useRef<HTMLDivElement>(null)
   const lines = value.split('\n')
@@ -38,13 +38,13 @@ export function PolicyEditor({ value, onChange, errorLine, readOnly }: { value: 
     <div className={cx('relative flex overflow-hidden rounded-lg border bg-white', errorLine ? 'border-bad/50' : 'border-line', 'focus-within:ring-2 focus-within:ring-wine-100 focus-within:border-wine-500')}>
       <div ref={gutterRef} aria-hidden className="select-none overflow-hidden border-r border-line bg-paper py-4 text-right font-mono text-[12px] leading-[22px] text-[#a49ca1] min-w-[42px]">
         {lines.map((_, i) => (
-          <div key={i} className={cx('px-2.5', errorLine === i + 1 && 'bg-bad-bg text-bad font-semibold')}>{i + 1}</div>
+          <div key={i} title={marks?.[i + 1]} className={cx('px-2.5', errorLine === i + 1 ? 'bg-bad-bg text-bad font-semibold' : marks?.[i + 1] && 'bg-[#fbf1dd] text-[#8A5A12] font-semibold')}>{i + 1}</div>
         ))}
       </div>
       <div className="relative flex-1 min-w-0">
         <pre ref={preRef} aria-hidden className={cx(shared, 'pointer-events-none absolute inset-0 m-0 overflow-hidden text-ink')}>
           {lines.map((ln, i) => (
-            <div key={i} className={cx(errorLine === i + 1 && 'bg-bad-bg -mx-4 px-4')}>{highlight(ln)}{'\n'}</div>
+            <div key={i} className={cx(errorLine === i + 1 ? 'bg-bad-bg -mx-4 px-4' : marks?.[i + 1] && 'underline decoration-wavy decoration-[#c99a3d] underline-offset-4')}>{highlight(ln)}{'\n'}</div>
           ))}
         </pre>
         <textarea

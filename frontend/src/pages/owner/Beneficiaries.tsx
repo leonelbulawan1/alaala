@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Eye, Gavel, KeyRound, ShieldCheck, ShieldOff, UserPlus, Users } from 'lucide-react'
+import { CheckCircle2, Eye, Gavel, HelpCircle, KeyRound, ShieldCheck, ShieldOff, UserPlus, Users, XCircle } from 'lucide-react'
 import { get, post, put } from '../../services/api'
 import type { BeneficiariesResponse, BeneficiaryRow } from '../../types/api'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Spinner } from '../../components/common/ui'
@@ -44,22 +44,107 @@ function LoginForm({ b, onDone }: { b: BeneficiaryRow; onDone: () => void }) {
   )
 }
 
+export type Level = 'existence' | 'summary' | 'verbatim'
+const LEVELS: Level[] = ['existence', 'summary', 'verbatim']
+type ExplainStep = { step: string; ok: boolean; line: number; fact: string; meaning: string; source: string | null }
+type Explanation = { decision: 'allow' | 'deny'; level: Level; title: string; today: string; steps: ExplainStep[]; policy_version: number | null }
+
+const STEP_LABEL: Record<string, string> = {
+  registered: 'Registered beneficiary', has_protocol: 'Has a protocol', integrity: 'Integrity check',
+  grant: 'Grant', grant_too_low: 'Grant (lower level)', release: 'Letter release', release_pending: 'Letter release',
+  no_grant: 'No grant', denied: 'Denial', sealed: 'Sealed letter',
+}
+
+/** Prolog's proof trace for one decision: every condition of permitted/4, and the policy line behind it. */
+export function WhyPanel({ b, entryId, initial, on }: { b: Pick<BeneficiaryRow, 'handle' | 'display_name'>; entryId: string; initial: Level; on?: string }) {
+  const [level, setLevel] = useState<Level>(initial)
+  const q = useQuery({
+    queryKey: ['explain', b.handle, entryId, level, on ?? ''],
+    queryFn: () => get<Explanation>(`/api/authorization/explain?beneficiary=${encodeURIComponent(b.handle)}&entry_id=${encodeURIComponent(entryId)}&level=${level}${on ? `&on=${on}` : ''}`),
+  })
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-white p-3 text-[13px]" data-testid="why-panel">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted">Check {b.display_name}’s access at level</span>
+        <div role="group" aria-label="Access level" className="inline-flex rounded-md border border-line overflow-hidden">
+          {LEVELS.map((l) => (
+            <button key={l} type="button" aria-pressed={l === level} onClick={() => setLevel(l)}
+              className={l === level ? 'bg-wine-600 text-white px-2 py-0.5' : 'px-2 py-0.5 hover:bg-wine-50'}>{LEVEL_LABEL[l]}</button>
+          ))}
+        </div>
+      </div>
+      {q.isLoading && <div className="mt-2"><Spinner label="Asking Prolog why" /></div>}
+      {q.error && <div className="mt-2"><Alert tone="bad">{(q.error as Error).message}</Alert></div>}
+      {q.data && (
+        <>
+          <p className={q.data.decision === 'allow' ? 'mt-3 font-medium text-ok' : 'mt-3 font-medium text-wine-700'}>
+            Prolog’s answer: {q.data.decision === 'allow' ? 'Yes — access is proven.' : 'No — access could not be proven.'}
+          </p>
+          <ol className="mt-2 space-y-2">
+            {q.data.steps.map((st, i) => (
+              <li key={i} className="flex gap-2">
+                {st.ok ? <CheckCircle2 aria-label="passed" className="mt-0.5 size-4 shrink-0 text-ok" />
+                  : <XCircle aria-label="failed" className="mt-0.5 size-4 shrink-0 text-wine-600" />}
+                <div className="min-w-0">
+                  <p><span className="font-medium">{STEP_LABEL[st.step] ?? st.step}:</span> {st.meaning}.</p>
+                  {st.source && (
+                    <p className="mt-0.5 font-mono text-[12px] text-ink bg-paper rounded px-1.5 py-0.5 inline-block">
+                      Policy line {st.line}: {st.source}
+                    </p>
+                  )}
+                  {st.fact !== 'none' && <p className="mt-0.5 font-mono text-[11px] text-muted break-all">Prolog fact: {st.fact}</p>}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 font-mono text-[11px] text-muted break-words">
+            permitted(B, E, L, T) :- registered(B), has_protocol(B), integrity_ok(E), grants(B, E, L, T), \+ denied(B, E, L), \+ sealed(E, T).
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
 function AccessPreview({ b }: { b: BeneficiaryRow }) {
   const q = useQuery({
     queryKey: ['preview', b.handle],
     queryFn: () => get<{ today: string; entries: { id: string; title: string; entry_date: string; level: string }[] }>(`/api/authorization/preview?beneficiary=${b.handle}`),
   })
-  if (q.isLoading) return <Spinner label="Asking Prolog" />
+  const all = useQuery({
+    queryKey: ['entries-for-preview'],
+    queryFn: () => get<{ id: string; title: string; entry_date: string }[]>('/api/entries'),
+  })
+  const [why, setWhy] = useState<string | null>(null)
+  if (q.isLoading || all.isLoading) return <Spinner label="Asking Prolog" />
   if (q.error) return <Alert tone="bad">{(q.error as Error).message}</Alert>
-  const entries = q.data?.entries ?? []
+  const granted = new Map((q.data?.entries ?? []).map((e) => [e.id, e.level as Level]))
+  const rows = [...(all.data ?? [])].sort((x, y) => x.entry_date.localeCompare(y.entry_date))
   return (
     <div className="rounded-lg border border-line bg-paper p-3">
-      <p className="text-[12px] text-muted mb-2">Decided by Prolog for {formatDate(q.data?.today)}. Only you can see this list.</p>
-      {entries.length === 0 ? <p className="text-[13px]">Nothing — {b.display_name} receives the neutral response for every question.</p> : (
-        <ul className="space-y-1.5 text-[13px]">{entries.map((e) => (
-          <li key={e.id} className="flex items-center justify-between gap-3"><span className="truncate">{e.title} <span className="text-muted">· {formatDate(e.entry_date, { month: 'short', year: 'numeric', day: 'numeric' })}</span></span><Badge tone={e.level === 'verbatim' ? 'wine' : e.level === 'summary' ? 'ok' : 'neutral'}>{LEVEL_LABEL[e.level]}</Badge></li>
-        ))}</ul>
-      )}
+      <p className="text-[12px] text-muted mb-2">
+        Decided by Prolog for {formatDate(q.data?.today)}. Only you can see this list. Press <span className="font-medium">Why?</span> to see Prolog’s reasoning and the policy line behind it.
+      </p>
+      {granted.size === 0 && <p className="text-[13px] mb-2">Nothing — {b.display_name} receives the neutral response for every question.</p>}
+      <ul className="space-y-1.5 text-[13px]">{rows.map((e) => {
+        const lvl = granted.get(e.id)
+        return (
+          <li key={e.id}>
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate">{e.title} <span className="text-muted">· {formatDate(e.entry_date, { month: 'short', year: 'numeric', day: 'numeric' })}</span></span>
+              <span className="flex items-center gap-2 shrink-0">
+                {lvl ? <Badge tone={lvl === 'verbatim' ? 'wine' : lvl === 'summary' ? 'ok' : 'neutral'}>{LEVEL_LABEL[lvl]}</Badge>
+                  : <Badge tone="neutral">No access</Badge>}
+                <button type="button" onClick={() => setWhy(why === e.id ? null : e.id)} aria-expanded={why === e.id}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-white px-2 py-0.5 text-[12px] hover:border-wine-200 hover:bg-wine-50">
+                  <HelpCircle className="size-3.5" /> Why?
+                </button>
+              </span>
+            </div>
+            {why === e.id && <WhyPanel b={b} entryId={e.id} initial={lvl ?? 'existence'} />}
+          </li>
+        )
+      })}</ul>
     </div>
   )
 }

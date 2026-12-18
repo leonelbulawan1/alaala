@@ -32,7 +32,8 @@
        beneficiary/1, protocol/1, allow/3, deny/3, release/3,
        custody_transfer/2, default_writing_mode/1,
        entry/3, entry_title/2, entry_tag/2, entry_mentions/2, entry_topic/2,
-       integrity_ok/1, trustee/1, trustee_unavailable_since/2.
+       integrity_ok/1, trustee/1, trustee_unavailable_since/2,
+       policy_line/2.
 
 :- discontiguous grants/4, custodian/2.
 
@@ -189,3 +190,53 @@ may_manage_custody(Person, op(Op, Today)) :-
     custodian(Current, Today),      % compute with an unbound variable, then compare
     Current \== none,
     Person == Current.
+
+/* ------------------------------------------------------------------
+   Explanation (proof trace)
+   explain/6 re-runs the same conditions that permitted/4 checks and
+   reports each one as a step, naming the policy fact that fired and the
+   line of the owner's policy it was compiled from (policy_line/2).
+   The Decision is taken from permitted/4 itself, so an explanation can
+   never disagree with the real decision.
+   ------------------------------------------------------------------ */
+
+line_of(Fact, Line) :- ( policy_line(Fact, Line) -> true ; Line = 0 ).
+
+%% explain(+B, +E, +Level, +Today, -Steps, -Decision)
+explain(B, E, Level, Today, Steps, Decision) :-
+    findall(S, explain_step(B, E, Level, Today, S), Steps),
+    ( permitted(B, E, Level, Today) -> Decision = allow ; Decision = deny ).
+
+check(Goal, ok)   :- call(Goal), !.
+check(_,    fail).
+
+explain_step(B, _, _, _, step(registered, R, none, 0))   :- check(registered(B), R).
+explain_step(B, _, _, _, step(has_protocol, R, none, 0)) :- check(has_protocol(B), R).
+explain_step(_, E, _, _, step(integrity, R, none, 0))    :- check(integrity_ok(E), R).
+explain_step(B, E, Level, Today, S)                      :- grant_step(B, E, Level, Today, S).
+explain_step(B, E, Level, _, step(denied, fail, deny(B, D, Sel), Line)) :-
+    deny(B, D, Sel), matches(E, Sel),
+    level_rank(D, DR), level_rank(Level, R), R >= DR,
+    line_of(deny(B, D, Sel), Line).
+explain_step(_, E, _, Today, step(sealed, fail, release(T, W, Dt), Line)) :-
+    entry(E, letter, _), entry_title(E, T), release(T, W, Dt),
+    \+ date_on_or_after(Today, Dt),
+    line_of(release(T, W, Dt), Line).
+
+%% Which allow side applies (or almost applies) to this entry.
+grant_step(B, E, Level, _, step(grant, ok, allow(B, G, Sel), Line)) :-
+    protocol(B), allow(B, G, Sel), matches(E, Sel), covers(G, Level),
+    line_of(allow(B, G, Sel), Line).
+grant_step(B, E, Level, _, step(grant_too_low, fail, allow(B, G, Sel), Line)) :-
+    protocol(B), allow(B, G, Sel), matches(E, Sel), \+ covers(G, Level),
+    line_of(allow(B, G, Sel), Line).
+grant_step(B, E, Level, Today, step(release, ok, release(T, B, Dt), Line)) :-
+    release(T, B, Dt), matches(E, letter(T)),
+    date_on_or_after(Today, Dt), covers(verbatim, Level),
+    line_of(release(T, B, Dt), Line).
+grant_step(B, E, _, Today, step(release_pending, fail, release(T, B, Dt), Line)) :-
+    release(T, B, Dt), matches(E, letter(T)),
+    \+ date_on_or_after(Today, Dt),
+    line_of(release(T, B, Dt), Line).
+grant_step(B, E, Level, Today, step(no_grant, fail, none, 0)) :-
+    \+ grants(B, E, Level, Today).

@@ -41,6 +41,8 @@ class PolicyIR:
     custody: CustodyRule | None = None
     default_writing_mode: str | None = None
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    #: (prolog fact without the final '.', source line) — used to explain decisions.
+    provenance: tuple[tuple[str, int], ...] = field(default_factory=tuple)
 
     def summary(self) -> list[dict]:
         out: list[dict] = []
@@ -88,6 +90,7 @@ class Interpreter:
         custody: CustodyRule | None = None
         mode: str | None = None
         warnings: list[str] = []
+        provenance: list[tuple[str, int]] = []
 
         for stmt in program.statements:
             if isinstance(stmt, ProtocolDecl):
@@ -106,7 +109,9 @@ class Interpreter:
                         warnings.append(f"Line {rule.line}: {who} is both allowed and denied "
                                         f"{rule.level} of {sel.describe()}; the denial wins.")
                     seen[key] = rule.effect
-                    proto.add(Grant(who, rule.level, sel, rule.effect))
+                    g = Grant(who, rule.level, sel, rule.effect)
+                    proto.add(g)
+                    provenance.append((g.to_prolog().rstrip("."), rule.line))
                 protocols[who] = proto
             elif isinstance(stmt, ReleaseStmt):
                 who = self._check_beneficiary(stmt.beneficiary, stmt.line, stmt.column, "letter release")
@@ -118,7 +123,9 @@ class Interpreter:
                 if any(r.title == stmt.title and r.beneficiary == who for r in releases):
                     raise PolicySemanticError(f"The letter “{stmt.title}” is already released to {who}",
                                               stmt.line, stmt.column)
-                releases.append(ReleaseGrant(stmt.title, who, when))
+                rel = ReleaseGrant(stmt.title, who, when)
+                releases.append(rel)
+                provenance.append((rel.to_prolog().rstrip("."), stmt.line))
             elif isinstance(stmt, CustodyStmt):
                 if custody is not None:
                     raise PolicySemanticError("Only one custody transfer statement is allowed",
@@ -138,4 +145,5 @@ class Interpreter:
             else:  # pragma: no cover - parser cannot produce other nodes
                 raise PolicySemanticError("Unsupported statement", stmt.line, stmt.column)
 
-        return PolicyIR(tuple(protocols.values()), tuple(releases), custody, mode, tuple(warnings))
+        return PolicyIR(tuple(protocols.values()), tuple(releases), custody, mode, tuple(warnings),
+                        tuple(provenance))

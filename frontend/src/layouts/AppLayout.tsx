@@ -2,8 +2,7 @@ import { useEffect, useState, type ComponentType } from 'react'
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   BookOpen, FileCode2, Gauge, KeyRound, LogOut, Mail, Menu, MessageCircleHeart, Settings, ShieldCheck, Sparkles,
-  TimerReset, Users, X,
-} from 'lucide-react'
+  TimerReset, Users, X, Grid3x3 } from 'lucide-react'
 import { homeFor, useAuth } from '../hooks/useAuth'
 import { Logo } from '../components/common/Logo'
 import { Disclaimer } from '../components/common/ui'
@@ -19,6 +18,7 @@ const NAV: Record<Role, Item[]> = {
     { to: '/app/writing-modes', label: 'Writing modes', icon: Sparkles },
     { to: '/app/beneficiaries', label: 'Beneficiaries', icon: Users },
     { to: '/app/policy', label: 'Legacy policy', icon: FileCode2 },
+    { to: '/app/access-map', label: 'Access map', icon: Grid3x3 },
     { to: '/app/vault', label: 'Vault & integrity', icon: ShieldCheck },
     { to: '/app/settings', label: 'Settings', icon: Settings },
   ],

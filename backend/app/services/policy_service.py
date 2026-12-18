@@ -22,15 +22,22 @@ def validate(db: Session, owner: m.Owner, source: str) -> CompiledPolicy:
     return compile_policy(source, registered_handles(db, owner.id))
 
 
-def preview_dict(cp: CompiledPolicy) -> dict:
+def preview_dict(cp: CompiledPolicy, diagnostics: list | None = None) -> dict:
     return {
         "valid": True,
         "statements": cp.ir.summary(),
         "ast": cp.program.to_dict(),
         "prolog_facts": cp.facts,
         "warnings": list(cp.ir.warnings),
+        "diagnostics": [d.to_dict() for d in (diagnostics or [])],
         "source_hash": cp.source_hash,
     }
+
+
+def analyze(db: Session, owner: m.Owner, cp: CompiledPolicy, today) -> list:
+    """Static analysis pass (W001-W005, I001) over the parsed program."""
+    from app.policy_language.analysis import analyze as run
+    return run(cp.program, registered_handles(db, owner.id), today)
 
 
 def _program(db: Session, owner_id: str) -> m.PolicyProgram:

@@ -144,6 +144,10 @@ def test_compile_sample_to_prolog_facts():
         "release('To my daughter', 'maria', date(2040,5,1)).",
         "custody_transfer('adam_jr', 90).",
         "default_writing_mode(light_fix).",
+        # provenance: the source line each rule came from (used by explain/6)
+        "policy_line(allow('maria', existence, mentioning('maria')), 2).",
+        "policy_line(allow('maria', summary, tagged('family')), 3).",
+        "policy_line(release('To my daughter', 'maria', date(2040,5,1)), 5).",
     ]
     assert len(cp.source_hash) == 64
     assert [s["type"] for s in cp.ir.summary()] == ["protocol", "release", "custody", "default_writing_mode"]

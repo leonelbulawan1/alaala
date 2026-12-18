@@ -12,6 +12,7 @@ const EntryEditor = lazy(() => import('./pages/owner/EntryEditor'))
 const EntryDetail = lazy(() => import('./pages/owner/EntryDetail'))
 const WritingModes = lazy(() => import('./pages/owner/WritingModes'))
 const Beneficiaries = lazy(() => import('./pages/owner/Beneficiaries'))
+const AccessMap = lazy(() => import('./pages/owner/AccessMap'))
 const Policy = lazy(() => import('./pages/owner/Policy'))
 const Vault = lazy(() => import('./pages/owner/Vault'))
 const Settings = lazy(() => import('./pages/owner/Settings'))
@@ -69,6 +70,7 @@ export default function App() {
           <Route path="writing-modes" element={<WritingModes />} />
           <Route path="beneficiaries" element={<Beneficiaries />} />
           <Route path="policy" element={<Policy />} />
+          <Route path="access-map" element={<AccessMap />} />
           <Route path="vault" element={<Vault />} />
           <Route path="settings" element={<Settings />} />
         </Route>

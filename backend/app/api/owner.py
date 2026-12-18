@@ -298,6 +298,94 @@ def access_preview(beneficiary: str, identity: Identity = Depends(require_owner)
                         if eid in rows]}
 
 
+def _preview_date(db: Session, on: str | None) -> date:
+    """A date the OWNER chooses to preview ("time travel"). It changes only this preview,
+    never what anyone can actually access."""
+    if not on:
+        return today(db)
+    try:
+        d = date.fromisoformat(on)
+    except ValueError:
+        raise ValidationFailed("on", public_message="Use a date like 2040-05-01.") from None
+    if not date(1900, 1, 1) <= d <= date(2200, 12, 31):
+        raise ValidationFailed("on", public_message="Choose a date between 1900 and 2200.")
+    return d
+
+
+@router.get("/authorization/matrix", tags=["Authorization"])
+def access_matrix(on: str | None = None, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    """Every beneficiary x every entry, as Prolog decides it on a chosen date (one Prolog query)."""
+    owner = identity.owner
+    when = _preview_date(db, on)
+    cells = authz.access_matrix(db, owner, when)
+    rows = sorted(vault_service.current_rows(db, owner.id), key=lambda r: r.entry_date)
+    people = db.query(m.Beneficiary).filter_by(owner_id=owner.id, status="active").order_by(m.Beneficiary.created_at).all()
+    milestones: list[dict] = []
+    policy = authz.active_policy(db, owner.id)
+    if policy:
+        for r in db.query(m.LetterRelease).filter_by(policy_version_id=policy.id).all():
+            milestones.append({"date": r.release_date.isoformat(), "label": f"“{r.title}” opens for {r.beneficiary_handle}"})
+            milestones.append({"date": (r.release_date - timedelta(days=1)).isoformat(),
+                               "label": f"Day before “{r.title}” opens"})
+        rule = db.query(m.CustodyRule).filter_by(policy_version_id=policy.id).one_or_none()
+        trustee = db.query(m.Trustee).filter_by(owner_id=owner.id).one_or_none()
+        if rule and trustee and trustee.unavailable_since:
+            milestones.append({"date": (trustee.unavailable_since + timedelta(days=rule.days)).isoformat(),
+                               "label": f"Custody passes to {rule.successor_handle}"})
+    return {
+        "on": when.isoformat(), "today": today(db).isoformat(),
+        "beneficiaries": [{"handle": b.handle, "name": b.display_name, "relationship": b.relationship_label}
+                          for b in people],
+        "entries": [{"id": r.id, "title": r.title, "entry_date": r.entry_date.isoformat(), "entry_type": r.entry_type}
+                    for r in rows],
+        "cells": {b.handle: cells.get(b.handle, {}) for b in people},
+        "milestones": sorted(milestones, key=lambda x: x["date"]),
+        "policy_version": policy.version if policy else None,
+    }
+
+
+@router.post("/policies/impact", tags=["Policy validation"])
+def policy_impact(body: PolicyIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    """What-if analysis: compile a DRAFT policy and compare Prolog's decisions with the active
+    policy, for every beneficiary and entry, without activating or storing anything."""
+    owner = identity.owner
+    cp = policy_service.validate(db, owner, body.source)
+    when = today(db)
+    before = authz.access_matrix(db, owner, when)
+    after = authz.access_matrix(db, owner, when, kb=authz.draft_knowledge_base(db, owner, cp.facts))
+    rows = {r.id: r for r in vault_service.current_rows(db, owner.id)}
+    names = {b.handle: b.display_name for b in db.query(m.Beneficiary).filter_by(owner_id=owner.id).all()}
+    rank = {"none": 0, "existence": 1, "summary": 2, "verbatim": 3}
+    changes = []
+    for b in sorted(set(before) | set(after) | set(policy_service.registered_handles(db, owner.id))):
+        for eid in set(before.get(b, {})) | set(after.get(b, {})):
+            old, new = before.get(b, {}).get(eid, "none"), after.get(b, {}).get(eid, "none")
+            if old != new and eid in rows:
+                changes.append({"beneficiary": b, "name": names.get(b, b), "entry_id": eid,
+                                "title": rows[eid].title, "entry_date": rows[eid].entry_date.isoformat(),
+                                "before": old, "after": new,
+                                "direction": "gained" if rank[new] > rank[old] else "lost"})
+    changes.sort(key=lambda c: (c["beneficiary"], c["entry_date"]))
+    return {"on": when.isoformat(), "changes": changes,
+            "gained": sum(c["direction"] == "gained" for c in changes),
+            "lost": sum(c["direction"] == "lost" for c in changes),
+            "diagnostics": [d.to_dict() for d in policy_service.analyze(db, owner, cp, when)]}
+
+
+@router.get("/authorization/explain", tags=["Authorization"])
+def access_explain(beneficiary: str, entry_id: str, level: str = "summary", on: str | None = None,
+                   identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    """Proof trace: WHY Prolog allows or denies a beneficiary one entry at one level."""
+    from app.exceptions import NotFound
+    if level not in ("existence", "summary", "verbatim"):
+        raise ValidationFailed("level", public_message="Level must be existence, summary or verbatim.")
+    rows = {r.id: r for r in vault_service.current_rows(db, identity.owner.id)}
+    if entry_id not in rows:
+        raise NotFound("entry not found")
+    out = authz.explain(db, identity.owner, beneficiary.lower(), entry_id, level, _preview_date(db, on))
+    return out | {"title": rows[entry_id].title, "entry_date": rows[entry_id].entry_date.isoformat()}
+
+
 # ------------------------------------------------------------------ policies
 def _version_out(v: m.PolicyVersion, *, full: bool = False) -> dict:
     out = {"version": v.version, "status": v.status, "frozen": v.frozen, "source_hash": v.source_hash,
@@ -333,7 +421,7 @@ def get_policy_version(version: int, identity: Identity = Depends(require_owner)
 @router.post("/policies/validate", tags=["Policy validation"])
 def validate_policy(body: PolicyIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
     cp = policy_service.validate(db, identity.owner, body.source)
-    return policy_service.preview_dict(cp)
+    return policy_service.preview_dict(cp, policy_service.analyze(db, identity.owner, cp, today(db)))
 
 
 @router.post("/policies/activate", status_code=201, tags=["Policies"])

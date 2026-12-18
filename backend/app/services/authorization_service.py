@@ -98,6 +98,18 @@ def access_map(db: Session, owner: m.Owner, beneficiary_handle: str, today: date
     return engine().access_map(facts if facts is not None else facts_for(db, owner), beneficiary_handle, today)
 
 
+def access_matrix(db: Session, owner: m.Owner, on: date, kb: KnowledgeBase | None = None) -> dict[str, dict[str, str]]:
+    """Prolog's decision for every beneficiary x entry on a given date (owner preview only)."""
+    kb = kb or build_knowledge_base(db, owner)
+    return engine().access_matrix(kb.all_facts(), on)
+
+
+def draft_knowledge_base(db: Session, owner: m.Owner, draft_facts: str) -> KnowledgeBase:
+    """The current knowledge base with a DRAFT policy in place of the active one (nothing is stored)."""
+    from dataclasses import replace
+    return replace(build_knowledge_base(db, owner), policy_facts=draft_facts, policy_frozen=False)
+
+
 def require(db: Session, owner: m.Owner, beneficiary_handle: str, entry_id: str, level: str,
             today: date, actor: m.User | None = None, facts: str | None = None) -> None:
     """Raise AccessDenied unless Prolog proves the permission. ``facts`` lets one
@@ -128,3 +140,44 @@ def may_manage_custody(db: Session, owner: m.Owner, person: str, operation: str,
         return False
     kb = build_knowledge_base(db, owner)
     return engine().may_manage_custody(kb.all_facts(), person, operation, today)
+
+
+# ------------------------------------------------------------------ explanations
+_STEP_TEXT = {
+    ("registered", True): "is a registered beneficiary",
+    ("registered", False): "is not a registered beneficiary",
+    ("has_protocol", True): "has a protocol or a letter release in the policy",
+    ("has_protocol", False): "has no protocol in the policy, so deny by default applies",
+    ("integrity", True): "the entry passed the hash-chain integrity check",
+    ("integrity", False): "the entry failed the integrity check, so it is never released",
+    ("grant", True): "this rule grants the access",
+    ("grant_too_low", False): "this rule applies, but only at a lower level",
+    ("release", True): "the letter's release date has arrived",
+    ("release_pending", False): "the letter is released to this person, but not yet",
+    ("no_grant", False): "no rule grants this, so the answer is no (deny by default)",
+    ("denied", False): "a \"may not\" rule matches, and a denial always beats a grant",
+    ("sealed", False): "the letter is sealed until its release date",
+}
+
+
+def explain(db: Session, owner: m.Owner, beneficiary_handle: str, entry_id: str, level: str,
+            today: date) -> dict:  # ``today`` may be a simulated preview date chosen by the owner
+    """Why Prolog allows or denies one beneficiary one entry at one level.
+
+    The steps and the decision come from Prolog's explain/6; Python only adds the
+    text of the policy line each rule was compiled from."""
+    kb = build_knowledge_base(db, owner)
+    policy = active_policy(db, owner.id)
+    facts = kb.all_facts()
+    if policy and "policy_line(" not in (policy.compiled_facts or ""):
+        from app.policy_language.compiler.compiler import provenance_facts
+        facts += provenance_facts(policy.source, kb.beneficiaries)
+    steps, allowed = engine().explain(facts, beneficiary_handle, entry_id, level, today)
+    source_lines = (policy.source.splitlines() if policy else [])
+    for st in steps:
+        st["meaning"] = _STEP_TEXT.get((st["step"], st["ok"]), st["step"])
+        ln = st["line"]
+        st["source"] = source_lines[ln - 1].strip() if 0 < ln <= len(source_lines) else None
+    return {"beneficiary": beneficiary_handle, "entry_id": entry_id, "level": level,
+            "today": today.isoformat(), "decision": "allow" if allowed else "deny", "steps": steps,
+            "policy_version": policy.version if policy else None}
