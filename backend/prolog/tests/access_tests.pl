@@ -8,6 +8,8 @@
    atom_concat(Dir, '/../rules/access.pl', Rules),
    consult(Rules).
 
+:- discontiguous entry/3, entry_tag/2, entry_mentions/2, entry_title/2, entry_topic/2.
+
 % ---------------- fixture facts (fictional) ----------------
 owner(owner_adam).
 beneficiary(maria).
@@ -43,23 +45,23 @@ test(deny_by_default_no_protocol, [fail]) :-
     today(T), permitted(stranger, _, _, T).
 test(unregistered_person, [fail]) :-
     today(T), permitted(nobody, _, existence, T).
-test(existence_access) :-
+test(existence_access, [nondet]) :-
     today(T), permitted(maria, e_mention, existence, T).
 test(existence_does_not_imply_summary, [fail]) :-
     today(T), permitted(maria, e_mention, summary, T).
-test(summary_access) :-
+test(summary_access, [nondet]) :-
     today(T), permitted(maria, e_fiesta, summary, T).
-test(summary_implies_existence) :-
+test(summary_implies_existence, [nondet]) :-
     today(T), permitted(maria, e_fiesta, existence, T).
 test(summary_does_not_imply_verbatim, [fail]) :-
     today(T), permitted(maria, e_fiesta, verbatim, T).
-test(verbatim_access) :-
+test(verbatim_access, [nondet]) :-
     today(T), permitted(maria, e_recipe, verbatim, T).
 test(no_grant_business, [fail]) :-
     today(T), permitted(maria, e_business, _, T).
 test(deny_beats_allow_summary, [fail]) :-
     today(T), permitted(maria, e_conflict, summary, T).
-test(deny_leaves_lower_level) :-
+test(deny_leaves_lower_level, [nondet]) :-
     today(T), permitted(maria, e_conflict, existence, T).
 test(tampered_never_released, [fail]) :-
     today(T), permitted(maria, e_tampered, _, T).
@@ -67,9 +69,9 @@ test(letter_sealed_before_release, [fail]) :-
     permitted(maria, e_letter, _, date(2040,4,30)).
 test(letter_not_matched_by_mentions, [fail]) :-
     today(T), permitted(maria, e_letter, existence, T).
-test(letter_released_on_date) :-
+test(letter_released_on_date, [nondet]) :-
     permitted(maria, e_letter, verbatim, date(2040,5,1)).
-test(letter_released_after_date) :-
+test(letter_released_after_date, [nondet]) :-
     permitted(maria, e_letter, verbatim, date(2051,1,1)).
 test(letter_only_for_named_beneficiary, [fail]) :-
     permitted(adam_jr, e_letter, _, date(2051,1,1)).

@@ -38,6 +38,7 @@ PROLOG_DIR = Path(__file__).resolve().parents[2] / "prolog"
 RULES_FILE = PROLOG_DIR / "rules" / "access.pl"
 QUERIES_FILE = PROLOG_DIR / "queries" / "queries.pl"
 LEVELS = ("existence", "summary", "verbatim")
+WINDOWS_DEFAULTS = (r"C:\Program Files\swipl\bin\swipl.exe", r"C:\Program Files (x86)\swipl\bin\swipl.exe")
 FACTS_HEADER = (":- discontiguous entry/3, entry_title/2, entry_tag/2, entry_mentions/2, "
                 "entry_topic/2, integrity_ok/1, protocol/1, allow/3, deny/3, release/3, "
                 "beneficiary/1.\n")
@@ -62,7 +63,12 @@ class PrologEngine:
 
     # ------------------------------------------------------------ status
     def resolve_executable(self) -> str | None:
-        return shutil.which(self.executable) or (self.executable if Path(self.executable).is_file() else None)
+        found = shutil.which(self.executable) or (self.executable if Path(self.executable).is_file() else None)
+        if found is None and os.name == "nt" and self.executable == "swipl":
+            for candidate in WINDOWS_DEFAULTS:  # standard installer locations
+                if Path(candidate).is_file():
+                    return candidate
+        return found
 
     def status(self) -> PrologStatus:
         exe = self.resolve_executable()
