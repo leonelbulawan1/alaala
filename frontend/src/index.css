@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --color-wine-50: #F5E9EC;
+  --color-wine-100: #EED7DD;
+  --color-wine-200: #DDB1BC;
+  --color-wine-500: #9A2A45;
+  --color-wine-600: #801B32;
+  --color-wine-700: #6A1629;
+  --color-wine-800: #591426;
+  --color-paper: #FAF9F8;
+  --color-ink: #292426;
+  --color-muted: #6E676C;
+  --color-line: #E9E3E4;
+  --color-ok: #2F6B4F;
+  --color-ok-bg: #EAF3EE;
+  --color-warn: #8A5A12;
+  --color-warn-bg: #FBF3E4;
+  --color-bad: #A3262A;
+  --color-bad-bg: #FBECEC;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --shadow-card: 0 1px 2px rgb(41 36 38 / 0.04), 0 1px 3px rgb(41 36 38 / 0.06);
+  --radius-card: 12px;
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  h1, h2, h3 { @apply text-ink; }
+  :focus-visible { outline: 2px solid var(--color-wine-600); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-wine-100); }
+}
+
+@layer components {
+  .card { @apply bg-white border border-line rounded-[var(--radius-card)] shadow-[var(--shadow-card)]; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-muted; }
+  .display { @apply font-serif font-normal tracking-[-0.01em]; }
+  .prose-diary { @apply font-serif text-[17px] leading-[1.7] whitespace-pre-wrap text-ink; }
+  .code-block { @apply font-mono text-[12.5px] leading-relaxed bg-[#2a2427] text-[#f3e9ec] rounded-lg p-4 overflow-x-auto whitespace-pre; }
+}

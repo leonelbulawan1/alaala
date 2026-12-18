@@ -22,12 +22,6 @@ _EXISTENCE_RE = re.compile(
 _LETTER_RE = re.compile(r"\bletters?\b", re.IGNORECASE)
 
 
-def _fmt_date(iso: str) -> str:
-    from datetime import date
-    d = date.fromisoformat(iso)
-    return f"{d.day} {d.strftime('%B %Y')}"
-
-
 class MockProvider(LLMProvider):
     name = "mock"
     model = "deterministic-rule-planner"
@@ -85,10 +79,9 @@ class MockProvider(LLMProvider):
         if contents:
             for c in contents:
                 kind = "letter" if c.get("entry_type") == "letter" else "entry"
-                parts.append(f"Here is the {kind} “{c['title']}” from {_fmt_date(c['date'])}, "
-                             f"shown exactly as written [{c['ref']}].")
+                parts.append(f"Here is the {kind} “{c['title']}”, shown exactly as written [{c['ref']}].")
         if summaries:
             parts.append("Here is what I can share. These are summaries, not exact quotations:")
             for s in summaries:
-                parts.append(f"• {_fmt_date(s['date'])} [{s['ref']}]: {s['summary']}")
+                parts.append(f"• {s['summary']} [{s['ref']}]")
         return ModelTurn("\n".join(parts))

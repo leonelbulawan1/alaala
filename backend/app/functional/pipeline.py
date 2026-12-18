@@ -343,8 +343,11 @@ def summarize(text: str, *, pronoun: str = "he", topics: Iterable[str] = (),
     protected = re.sub(r"\b(Jr|Sr|Mr|Mrs|Ms|Dr|Atty|St|Sto|Sta)\.", lambda m: m.group(1) + "\u2024", normalize(text))
     sentences = [s.replace("\u2024", ".") for s in re.split(r"(?<=[.!?])\s+", protected) if s]
     first = sentences[0] if sentences else ""
-    if len(first.split()) < 6 and len(sentences) > 1:
-        first = f"{first.rstrip('.!?')}; {sentences[1]}"
+    verb = "wrote that"
+    if len(first.split()) < 6 and len(sentences) > 1:  # a heading-like fragment
+        fragment = first.rstrip(".!?")
+        first = f"{fragment[0].lower() + fragment[1:] if fragment.split()[0].lower() in LOWERABLE else fragment}: {sentences[1]}"
+        verb = "wrote about"
     first = re.sub(r"^(today|yesterday|tonight|this morning|this afternoon|this evening),?\s+", "", first,
                    flags=re.IGNORECASE)
     gist = to_third_person(first, pronoun).rstrip(".!?")
@@ -356,4 +359,4 @@ def summarize(text: str, *, pronoun: str = "he", topics: Iterable[str] = (),
     subject = pronoun.capitalize() if pronoun in PRONOUNS else "They"
     head = gist.split(" ", 1)[0].lower() if gist else ""
     gist_clause = (gist[0].lower() + gist[1:]) if gist and head in LOWERABLE else gist
-    return f"{lead}. {subject} wrote that {gist_clause}." if gist else f"{lead}."
+    return f"{lead}. {subject} {verb} {gist_clause}." if gist else f"{lead}."

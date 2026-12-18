@@ -1,0 +1,86 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CalendarClock, Hammer, HeartCrack, UserX } from 'lucide-react'
+import { get, post, put } from '../../services/api'
+import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, Spinner } from '../../components/common/ui'
+import { formatDate } from '../../utils/format'
+
+interface Overview {
+  today: string
+  simulation_enabled: boolean
+  death_confirmation_phrase: string
+  owners: { handle: string; display_name: string; status: string; policy_version: number | null; policy_frozen: boolean; trustee: string | null; trustee_unavailable_since: string | null; custodian: string }[]
+}
+
+export default function Simulation() {
+  const qc = useQueryClient()
+  const { data, isLoading, error } = useQuery({ queryKey: ['admin'], queryFn: () => get<Overview>('/api/admin/overview') })
+  const [date, setDate] = useState('')
+  const [since, setSince] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [seq, setSeq] = useState('1')
+  const done = () => qc.invalidateQueries()
+  const setDay = useMutation({ mutationFn: (d: string | null) => put('/api/admin/simulated-date', { date: d }), onSuccess: done })
+  const owner = data?.owners[0]
+  const unavailable = useMutation({ mutationFn: (s: string | null) => put('/api/admin/trustee-unavailable', { owner_handle: owner?.handle, since: s }), onSuccess: done })
+  const death = useMutation({ mutationFn: () => post('/api/admin/death-trigger', { owner_handle: owner?.handle, confirmation: confirm }), onSuccess: done })
+  const tamper = useMutation({ mutationFn: () => post('/api/admin/simulate-tamper', { owner_handle: owner?.handle, sequence: Number(seq) }), onSuccess: done })
+
+  if (isLoading) return <Spinner />
+  if (error || !data) return <Alert tone="bad">{(error as Error)?.message}</Alert>
+  const err = [setDay, unavailable, death, tamper].find((m) => m.error)?.error as Error | undefined
+
+  return (
+    <>
+      <PageHeader eyebrow="Administrator" title="Simulation console"
+        description="Controlled tools for the academic demonstration. They use fictional data and are not legal proof of anything." />
+      {!data.simulation_enabled && <div className="mb-4"><Alert tone="warn">Simulation is disabled on this server.</Alert></div>}
+      {err && <div className="mb-4"><Alert tone="bad">{err.message}</Alert></div>}
+      {owner && (
+        <Card className="mb-6 p-5 grid gap-3 sm:grid-cols-4 text-[13.5px]">
+          <div><p className="eyebrow">Owner</p><p className="mt-1 font-medium">{owner.display_name}</p></div>
+          <div><p className="eyebrow">Status</p><p className="mt-1"><Badge tone={owner.status === 'deceased' ? 'warn' : 'ok'}>{owner.status}</Badge></p></div>
+          <div><p className="eyebrow">Policy</p><p className="mt-1">v{owner.policy_version ?? '—'} {owner.policy_frozen && <Badge tone="warn">frozen</Badge>}</p></div>
+          <div><p className="eyebrow">Custodian (Prolog)</p><p className="mt-1 font-mono">{owner.custodian}</p></div>
+        </Card>
+      )}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="Simulated date" icon={<CalendarClock className="size-[18px]" />} description={`Release decisions currently use ${formatDate(data.today)}.`} />
+          <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Date" htmlFor="simdate"><Input id="simdate" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+            <Button onClick={() => setDay.mutate(date)} disabled={!date} loading={setDay.isPending}>Set date</Button>
+            <Button variant="secondary" onClick={() => setDay.mutate(null)}>Use real date</Button>
+          </div>
+          <div className="px-5 pb-5 flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setDay.mutate('2040-04-30')}>Day before release (2040-04-30)</Button>
+            <Button size="sm" variant="ghost" onClick={() => setDay.mutate('2040-05-01')}>Release day (2040-05-01)</Button>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader title="Trustee availability" icon={<UserX className="size-[18px]" />} description={owner?.trustee_unavailable_since ? `Trustee unavailable since ${formatDate(owner.trustee_unavailable_since)}` : 'Trustee is available.'} />
+          <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Unavailable since" htmlFor="since"><Input id="since" type="date" value={since} onChange={(e) => setSince(e.target.value)} /></Field>
+            <Button onClick={() => unavailable.mutate(since)} disabled={!since} loading={unavailable.isPending}>Record</Button>
+            <Button variant="secondary" onClick={() => unavailable.mutate(null)}>Mark available</Button>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader title="Death trigger" icon={<HeartCrack className="size-[18px]" />} description="Freezes the active policy permanently. This cannot be undone." />
+          <div className="px-5 pb-5 flex flex-col gap-3">
+            <Field label={`Type “${data.death_confirmation_phrase}”`} htmlFor="confirm"><Input id="confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+            <Button variant="danger" onClick={() => death.mutate()} disabled={confirm !== data.death_confirmation_phrase || owner?.status === 'deceased'} loading={death.isPending}>Record death trigger</Button>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader title="Tamper demonstration" icon={<Hammer className="size-[18px]" />} description="Alters one stored record directly in the database (as an attacker with DB access could) to show detection." />
+          <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Chain position" htmlFor="seq"><Input id="seq" type="number" min={1} value={seq} onChange={(e) => setSeq(e.target.value)} /></Field>
+            <Button variant="danger" onClick={() => window.confirm('Alter this record in the database?') && tamper.mutate()} loading={tamper.isPending}>Alter record</Button>
+          </div>
+          {tamper.isSuccess && <div className="px-5 pb-5"><Alert tone="warn">Record altered. Sign in as the owner and open Vault & integrity to see it detected.</Alert></div>}
+        </Card>
+      </div>
+    </>
+  )
+}
