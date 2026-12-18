@@ -39,7 +39,7 @@ const ROLE_LABEL: Record<Role, string> = { owner: 'Diary owner', beneficiary: 'B
 export function RequireRole({ role }: { role: Role }) {
   const { session } = useAuth()
   const loc = useLocation()
-  if (!session) return <Navigate to="/signin" replace state={{ from: loc.pathname }} />
+  if (!session) return <Navigate to={role === 'admin' ? '/signin' : `/signin?as=${role}`} replace state={{ from: loc.pathname }} />
   if (session.role !== role) return <Navigate to={homeFor(session.role)} replace />
   return <AppLayout role={role} />
 }

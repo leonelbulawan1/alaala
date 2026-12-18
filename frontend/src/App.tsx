@@ -31,7 +31,7 @@ function Legal() {
         <h1 className="display mt-2 text-[34px]">Please read</h1>
         <div className="card mt-6 p-6 text-[15.5px] leading-relaxed space-y-4">
           <p className="font-medium">Letter of Wishes is a personal message and is not a legally valid will or legal document. Alaala is an academic software project and does not provide legal advice.</p>
-          <p className="text-muted">The “death trigger” in this prototype is an administrative simulation using fictional data. It is not proof of death and has no legal effect. The AI assistant communicates recorded memories under the owner’s instructions; it does not imitate or speak for any person.</p>
+          <p className="text-muted">Recording a death in Alaala is an administrative action inside this application. It is not proof of death and has no legal effect. The AI assistant communicates recorded memories under the owner’s instructions; it does not imitate or speak for any person.</p>
           <p className="text-muted">Use fictional data only when demonstrating this project.</p>
         </div>
         <Link to="/" className="mt-6 inline-block text-wine-700 underline underline-offset-2">Back to Alaala</Link>
