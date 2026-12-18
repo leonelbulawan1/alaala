@@ -33,9 +33,14 @@ def ensure_admin(db) -> str:
 
 
 def seed_demo(db) -> str:
+    """Load the fictional demo vault once. Never stops the server from starting:
+    a configuration problem is reported in the log instead."""
     from app.seed import seed
+    s = get_settings()
     if db.query(m.Owner).first():
         return "demo: skipped (database already has owners)"
+    if s.env == "production" and not s.demo_password:
+        return "demo: WARNING skipped — set ALAALA_DEMO_PASSWORD to load the demo vault"
     return f"demo: {seed(db)}"
 
 
