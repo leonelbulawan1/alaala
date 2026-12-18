@@ -50,8 +50,10 @@ const SUGGESTIONS = ['Did he ever write about me?', 'What did he write about fam
 interface HistoryMessage { role: 'user' | 'assistant'; content: string; kind: AssistantAnswer['kind'] | null; citations: AssistantAnswer['citations']; quotes: AssistantAnswer['quotes']; grounded: boolean | null }
 
 function fromHistory(msgs: HistoryMessage[]): Turn[] {
-  return msgs.map((m) => m.role === 'user'
+  return msgs.map((m): Turn => m.role === 'user'
     ? { role: 'user', text: m.content }
+    : m.kind === 'error'
+    ? { role: 'error', text: m.content }
     : { role: 'assistant', answer: { answer: m.content, kind: m.kind ?? 'summary', grounded: m.grounded ?? true, citations: m.citations ?? [], quotes: m.quotes ?? [], provider: {} } })
 }
 

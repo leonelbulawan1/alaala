@@ -101,8 +101,16 @@ def ask(body: QuestionIn, request: Request, identity: Identity = Depends(require
                .order_by(m.AIMessage.id.desc()).limit(n_ctx).all()][::-1] if n_ctx > 0 else []
     db.add(m.AIMessage(session_id=session.id, role="user", content=body.question))
     db.commit()
-    answer = assistant.ask(db, owner, identity.beneficiary, identity.user, body.question, today(db),
-                           context=earlier)
+    try:
+        answer = assistant.ask(db, owner, identity.beneficiary, identity.user, body.question, today(db),
+                               context=earlier)
+    except Exception:
+        # Never leave a question without an answer in the history (e.g. Prolog unavailable -> 503).
+        db.rollback()
+        db.add(m.AIMessage(session_id=session.id, role="assistant", content=UNANSWERED, response_kind="error",
+                           citations=[], cited_entry_ids={}, grounded=True))
+        db.commit()
+        raise
     db.add(m.AIMessage(session_id=session.id, role="assistant", content=answer.answer, response_kind=answer.kind,
                        citations=answer.citations, cited_entry_ids=answer.entry_ids, grounded=answer.grounded))
     db.commit()
@@ -119,6 +127,9 @@ def new_conversation(identity: Identity = Depends(require_beneficiary), db: Sess
     return {"session_id": s.id}
 
 
+UNANSWERED = "This question could not be answered at the time. Please ask it again."
+
+
 @router.get("/assistant/history", tags=["AI assistant"])
 def history(identity: Identity = Depends(require_beneficiary), db: Session = Depends(get_db)):
     """The current conversation. Earlier answers are re-checked against TODAY's Prolog
@@ -133,7 +144,7 @@ def history(identity: Identity = Depends(require_beneficiary), db: Session = Dep
     access = authz.access_map(db, owner, identity.beneficiary.handle, today(db)) if needs_check else {}
     rank = {"existence": 1, "summary": 2, "verbatim": 3, "citation": 2}
     out = []
-    for x in msgs:
+    for i, x in enumerate(msgs):
         item = {"role": x.role, "content": x.content, "kind": x.response_kind, "citations": x.citations or [],
                 "quotes": [], "grounded": x.grounded, "created_at": x.created_at.isoformat()}
         ids = x.cited_entry_ids or {}
@@ -151,6 +162,10 @@ def history(identity: Identity = Depends(require_beneficiary), db: Session = Dep
                         item["quotes"].append({"ref": c["ref"], "date": c["date"], "title": row.title,
                                                "entry_type": row.entry_type, "content": row.original_content})
         out.append(item)
+        # A question saved before a failure that left no answer (older data): show it was not answered.
+        if x.role == "user" and i + 1 < len(msgs) and msgs[i + 1].role == "user":
+            out.append({"role": "assistant", "content": UNANSWERED, "kind": "error", "citations": [], "quotes": [],
+                        "grounded": True, "created_at": x.created_at.isoformat()})
     return {"session_id": session.id, "messages": out}
 
 

@@ -301,3 +301,21 @@ def test_openai_compatible_bad_key_does_not_try_other_models():
     with pytest.raises(AIProviderError, match="401"):
         p.complete([{"role": "user", "content": "hi"}], [])
     assert len(calls) == 1
+
+
+
+def test_failed_question_is_marked_unanswered_in_history(client, monkeypatch):
+    """If answering fails (e.g. Prolog down -> 503), the history shows the question as unanswered."""
+    from app.exceptions import AuthorizationUnavailable
+
+    h = login(client, "maria")
+
+    def boom(*a, **k):
+        raise AuthorizationUnavailable("prolog down")
+
+    monkeypatch.setattr(assistant, "ask", boom)
+    r = client.post("/api/assistant/ask", json={"question": "What did he write about family?"}, headers=h)
+    assert r.status_code == 503
+    msgs = client.get("/api/assistant/history", headers=h).json()["messages"]
+    assert [x["role"] for x in msgs[-2:]] == ["user", "assistant"]
+    assert msgs[-1]["kind"] == "error" and "could not be answered" in msgs[-1]["content"]
