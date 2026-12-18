@@ -32,5 +32,10 @@ class LLMProvider(ABC):
     def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
         """Return either tool calls or final text. Raise AIProviderError on failure."""
 
+    def generate(self, system: str, prompt: str) -> str:
+        """Single tool-free completion (used for isolated summarisation)."""
+        turn = self.complete([{"role": "system", "content": system}, {"role": "user", "content": prompt}], [])
+        return (turn.text or "").strip()
+
     def describe(self) -> dict:
         return {"provider": self.name, "model": self.model, "is_real_model": self.is_real_model}

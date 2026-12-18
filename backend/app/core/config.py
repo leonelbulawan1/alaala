@@ -21,22 +21,42 @@ class Settings(BaseSettings):
     secret_key: str = ""
     access_token_minutes: int = 120
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Optional regex for extra allowed origins, e.g. Vercel preview deployments:
+    # ^https://alaala-[a-z0-9-]+\.vercel\.app$
+    cors_origin_regex: str = ""
+
+    # First administrator, created at start-up if it does not exist yet.
+    admin_email: str = ""
+    admin_password: str = ""
+    # Load the fictional demonstration vault at start-up (only if the database has no owners).
+    seed_demo: bool = False
+    # Password for every demo account. Required when env=production and seed_demo=true.
+    demo_password: str = ""
 
     swipl: str = "swipl"
     prolog_timeout_seconds: float = 10.0
 
-    # AI provider: "mock" (deterministic, no network) or "openai_compatible"
+    # AI provider: "mock" (deterministic, no network), "anthropic" (Claude) or "openai_compatible"
     ai_provider: str = "mock"
     ai_model: str = ""
-    ai_base_url: str = "https://api.openai.com/v1"
+    ai_base_url: str = ""
     ai_api_key: str = ""
     ai_timeout_seconds: float = 30.0
+    # With a real model, summary-level entries are summarised by an isolated model call
+    # (output checked for verbatim copying; falls back to the deterministic summary).
+    ai_model_summaries: bool = True
+    # Previous questions (never previous answers) passed as context for follow-ups.
+    ai_context_questions: int = 4
 
-    # Simulation tools (death trigger, simulated date). Never enable in production.
-    allow_simulation: bool = True
+    # Testing tools (simulated date, tamper demonstration). Defaults to off in production.
+    allow_simulation: bool | None = None
 
     login_rate_limit_per_minute: int = 10
     ask_rate_limit_per_minute: int = 30
+
+    @property
+    def simulation_enabled(self) -> bool:
+        return self.allow_simulation if self.allow_simulation is not None else self.env != "production"
 
     @property
     def cors_origin_list(self) -> list[str]:

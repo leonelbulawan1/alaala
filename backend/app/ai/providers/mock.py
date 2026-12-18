@@ -15,10 +15,21 @@ from app.ai.prompts.system_prompt import NEUTRAL_RESPONSE
 from app.ai.providers.base import LLMProvider, ModelTurn, ToolCall
 
 _EXISTENCE_RE = re.compile(
-    r"\b(write|wrote|written|mention|mentioned|mentions|talk|talked)\b.*\b(me|my name|about me)\b"
-    r"|\b(about|mention|mentions|mentioned)\s+me\b",
+    r"\b(write|wrote|written|mention|mentioned|mentions|talk|talked|say|said)\b.*\b(me|my name)\b"
+    r"|\b(about|mention|mentions|mentioned)\s+me\b|\bam i (in|mentioned)\b",
     re.IGNORECASE,
 )
+_YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2}|21\d{2})\b")
+_FOLLOW_UP_RE = re.compile(r"^\s*(tell me more|more|and|what else|go on|continue|why|how so)\b", re.IGNORECASE)
+
+
+def split_context(content: str) -> tuple[str, list[str]]:
+    """Return (current question, earlier questions) from the orchestrator's user message."""
+    if "Current question:" not in content:
+        return content, []
+    head, current = content.rsplit("Current question:", 1)
+    earlier = [ln[2:].strip() for ln in head.splitlines() if ln.startswith("- ")]
+    return current.strip(), earlier
 _LETTER_RE = re.compile(r"\bletters?\b", re.IGNORECASE)
 
 
@@ -35,16 +46,23 @@ class MockProvider(LLMProvider):
         return ToolCall(id=f"call_{self._counter}", name=name, arguments=arguments)
 
     def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
-        question = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+        question, earlier = split_context(next(m["content"] for m in reversed(messages) if m["role"] == "user"))
         results = [(m["name"], json.loads(m["content"])) for m in messages if m["role"] == "tool"]
 
         # ---- step 1: plan the first tool call
         if not results:
             if _EXISTENCE_RE.search(question) and not _LETTER_RE.search(question):
                 return ModelTurn(None, (self._call("count_entries_mentioning", person="me"),))
+            query = question
+            if earlier and (_FOLLOW_UP_RE.search(question) or len(question.split()) <= 4):
+                query = f"{earlier[-1]} {question}"  # follow-up: reuse the previous question's subject
             if _LETTER_RE.search(question):
-                return ModelTurn(None, (self._call("search_authorized_entries", query=question, kind="letter"),))
-            return ModelTurn(None, (self._call("search_authorized_entries", query=question),))
+                return ModelTurn(None, (self._call("search_authorized_entries", query=query, kind="letter"),))
+            args = {"query": query}
+            year = _YEAR_RE.search(question)
+            if year:
+                args["year"] = int(year.group(1))
+            return ModelTurn(None, (self._call("search_authorized_entries", **args),))
 
         last_name, last = results[-1]
 

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Eye, Gavel, ShieldOff, UserPlus, Users } from 'lucide-react'
+import { Eye, Gavel, KeyRound, ShieldCheck, ShieldOff, UserPlus, Users } from 'lucide-react'
 import { get, post, put } from '../../services/api'
 import type { BeneficiariesResponse, BeneficiaryRow } from '../../types/api'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Spinner } from '../../components/common/ui'
@@ -21,6 +21,28 @@ type AddValues = z.infer<typeof addSchema>
 
 const trusteeSchema = z.object({ display_name: z.string().trim().min(2, 'Enter a name'), handle, contact: z.string().trim().max(200) })
 type TrusteeValues = z.infer<typeof trusteeSchema>
+
+function LoginForm({ b, onDone }: { b: BeneficiaryRow; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const m = useMutation({
+    mutationFn: () => post(`/api/beneficiaries/${b.id}/login`, { email: b.has_login ? undefined : email, password }),
+    onSuccess: () => { qc.invalidateQueries(); onDone() },
+  })
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); m.mutate() }} className="rounded-lg border border-line bg-paper p-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      {m.error && <div className="sm:col-span-3"><Alert tone="bad">{(m.error as Error).message}</Alert></div>}
+      {b.has_login
+        ? <p className="text-[13px] text-muted sm:col-span-1">Login: <span className="text-ink">{b.login_email}</span>. Setting a new password signs them out everywhere.</p>
+        : <Field label="Login email" htmlFor={`le_${b.id}`}><Input id={`le_${b.id}`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>}
+      <Field label={b.has_login ? 'New password' : 'Initial password'} htmlFor={`lp_${b.id}`} hint="10+ characters with a number or symbol">
+        <Input id={`lp_${b.id}`} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      </Field>
+      <Button type="submit" size="sm" loading={m.isPending} disabled={password.length < 10}>{b.has_login ? 'Reset password' : 'Create login'}</Button>
+    </form>
+  )
+}
 
 function AccessPreview({ b }: { b: BeneficiaryRow }) {
   const q = useQuery({
@@ -47,6 +69,8 @@ export default function Beneficiaries() {
   const { data, isLoading, error } = useQuery({ queryKey: ['beneficiaries'], queryFn: () => get<BeneficiariesResponse>('/api/beneficiaries') })
   const [adding, setAdding] = useState(false)
   const [previewing, setPreviewing] = useState<string | null>(null)
+  const [loginFor, setLoginFor] = useState<string | null>(null)
+  const reinstate = useMutation({ mutationFn: (id: string) => post(`/api/beneficiaries/${id}/reinstate`), onSuccess: () => qc.invalidateQueries() })
   const add = useForm<AddValues>({ resolver: zodResolver(addSchema), defaultValues: { relationship: '', email: '', password: '' } })
   const trustee = useForm<TrusteeValues>({ resolver: zodResolver(trusteeSchema), values: data?.trustee ? { display_name: data.trustee.display_name, handle: data.trustee.handle, contact: data.trustee.contact } : undefined })
   const addMut = useMutation({
@@ -70,7 +94,7 @@ export default function Beneficiaries() {
             <Field label="Handle (used in your policy)" htmlFor="b_handle" error={add.formState.errors.handle?.message}><Input id="b_handle" placeholder="maria" {...add.register('handle')} /></Field>
             <Field label="Relationship" htmlFor="b_rel"><Input id="b_rel" placeholder="Daughter" {...add.register('relationship')} /></Field>
             <Field label="Login email (optional)" htmlFor="b_email" error={add.formState.errors.email?.message}><Input id="b_email" type="email" {...add.register('email')} /></Field>
-            <Field label="Initial password" htmlFor="b_pw" error={add.formState.errors.password?.message} hint="Only needed when you give them a login."><Input id="b_pw" type="password" autoComplete="new-password" {...add.register('password')} /></Field>
+            <Field label="Initial password" htmlFor="b_pw" error={add.formState.errors.password?.message} hint="Only needed when you give them a login (10+ characters with a number or symbol)."><Input id="b_pw" type="password" autoComplete="new-password" {...add.register('password')} /></Field>
             <div className="flex items-end justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" loading={addMut.isPending}>Register</Button></div>
           </form>
         </Card>
@@ -85,7 +109,7 @@ export default function Beneficiaries() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <p className="font-semibold">{b.display_name} <span className="font-normal text-muted">@{b.handle}</span></p>
-                    <p className="text-[13px] text-muted">{b.relationship || 'Beneficiary'} · {b.has_login ? 'Has a login' : 'No login'}</p>
+                    <p className="text-[13px] text-muted">{b.relationship || 'Beneficiary'} · {b.has_login ? b.login_email : 'No login'}</p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone={b.status === 'active' ? 'ok' : 'neutral'}>{b.status}</Badge>
@@ -109,8 +133,12 @@ export default function Beneficiaries() {
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setPreviewing(previewing === b.handle ? null : b.handle)}><Eye className="size-3.5" /> {previewing === b.handle ? 'Hide' : 'Preview'} access</Button>
-                  {b.status === 'active' && <Button size="sm" variant="ghost" onClick={() => window.confirm(`Revoke ${b.display_name}? They will lose all access.`) && revoke.mutate(b.id)}><ShieldOff className="size-3.5" /> Revoke</Button>}
+                  {b.status === 'active' && <Button size="sm" variant="ghost" onClick={() => setLoginFor(loginFor === b.id ? null : b.id)}><KeyRound className="size-3.5" /> {b.has_login ? 'Reset password' : 'Give a login'}</Button>}
+                  {b.status === 'active'
+                    ? <Button size="sm" variant="ghost" onClick={() => window.confirm(`Revoke ${b.display_name}? They will lose all access.`) && revoke.mutate(b.id)}><ShieldOff className="size-3.5" /> Revoke</Button>
+                    : <Button size="sm" variant="ghost" onClick={() => reinstate.mutate(b.id)}><ShieldCheck className="size-3.5" /> Reinstate</Button>}
                 </div>
+                {loginFor === b.id && <div className="mt-3"><LoginForm b={b} onDone={() => setLoginFor(null)} /></div>}
                 {previewing === b.handle && <div className="mt-3"><AccessPreview b={b} /></div>}
               </Card>
             ))}

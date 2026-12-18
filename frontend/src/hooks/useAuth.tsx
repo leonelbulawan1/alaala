@@ -8,6 +8,7 @@ interface AuthValue {
   signIn: (email: string, password: string) => Promise<Session>
   register: (body: { email: string; password: string; display_name: string; handle: string; pronoun: string }) => Promise<Session>
   signOut: () => void
+  adoptToken: (t: { access_token: string; role: Role; display_name: string }) => void
 }
 
 const AuthContext = createContext<AuthValue | null>(null)
@@ -44,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return s
     },
     signOut: () => apply(null),
+    adoptToken: (t) => { const s = { token: t.access_token, role: t.role, displayName: t.display_name }; sessionStore.save(s); setSession(s) },
   }), [session, apply])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

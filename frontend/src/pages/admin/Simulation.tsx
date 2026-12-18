@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, Hammer, HeartCrack, UserX } from 'lucide-react'
 import { get, post, put } from '../../services/api'
+import { ChangePassword } from '../../components/common/ChangePassword'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, Spinner } from '../../components/common/ui'
 import { formatDate } from '../../utils/format'
 
@@ -21,7 +22,8 @@ export default function Simulation() {
   const [seq, setSeq] = useState('1')
   const done = () => qc.invalidateQueries()
   const setDay = useMutation({ mutationFn: (d: string | null) => put('/api/admin/simulated-date', { date: d }), onSuccess: done })
-  const owner = data?.owners[0]
+  const [handle, setHandle] = useState('')
+  const owner = data?.owners.find((o) => o.handle === handle) ?? data?.owners[0]
   const unavailable = useMutation({ mutationFn: (s: string | null) => put('/api/admin/trustee-unavailable', { owner_handle: owner?.handle, since: s }), onSuccess: done })
   const death = useMutation({ mutationFn: () => post('/api/admin/death-trigger', { owner_handle: owner?.handle, confirmation: confirm }), onSuccess: done })
   const tamper = useMutation({ mutationFn: () => post('/api/admin/simulate-tamper', { owner_handle: owner?.handle, sequence: Number(seq) }), onSuccess: done })
@@ -32,10 +34,17 @@ export default function Simulation() {
 
   return (
     <>
-      <PageHeader eyebrow="Administrator" title="Simulation console"
-        description="Controlled tools for the academic demonstration. They use fictional data and are not legal proof of anything." />
-      {!data.simulation_enabled && <div className="mb-4"><Alert tone="warn">Simulation is disabled on this server.</Alert></div>}
+      <PageHeader eyebrow="Administrator" title="Administration"
+        description="Recording a death freezes an owner’s policy permanently. Recording a death here is an administrative act and is not legal proof of death." />
       {err && <div className="mb-4"><Alert tone="bad">{err.message}</Alert></div>}
+      {data.owners.length > 1 && (
+        <div className="mb-4 max-w-xs"><Field label="Owner" htmlFor="ownersel">
+          <select id="ownersel" className="h-10 w-full rounded-lg border border-line bg-white px-3 text-[14px]" value={owner?.handle} onChange={(e) => setHandle(e.target.value)}>
+            {data.owners.map((o) => <option key={o.handle} value={o.handle}>{o.display_name} (@{o.handle})</option>)}
+          </select>
+        </Field></div>
+      )}
+      {data.owners.length === 0 && <Alert>No diary owners yet.</Alert>}
       {owner && (
         <Card className="mb-6 p-5 grid gap-3 sm:grid-cols-4 text-[13.5px]">
           <div><p className="eyebrow">Owner</p><p className="mt-1 font-medium">{owner.display_name}</p></div>
@@ -44,6 +53,27 @@ export default function Simulation() {
           <div><p className="eyebrow">Custodian (Prolog)</p><p className="mt-1 font-mono">{owner.custodian}</p></div>
         </Card>
       )}
+      <p className="eyebrow mb-3">Operations</p>
+      <div className="grid gap-6 lg:grid-cols-2 mb-8">
+        <Card>
+          <CardHeader title="Record a death" icon={<HeartCrack className="size-[18px]" />} description="Freezes the active policy permanently. This cannot be undone." />
+          <div className="px-5 pb-5 flex flex-col gap-3">
+            <Field label={`Type “${data.death_confirmation_phrase}”`} htmlFor="confirm"><Input id="confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+            <Button variant="danger" onClick={() => death.mutate()} disabled={confirm !== data.death_confirmation_phrase || owner?.status === 'deceased'} loading={death.isPending}>Record death and freeze policy</Button>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader title="Trustee availability" icon={<UserX className="size-[18px]" />} description={owner?.trustee_unavailable_since ? `Trustee unavailable since ${formatDate(owner.trustee_unavailable_since)}` : 'Trustee is available. Custody is decided by Prolog from this date.'} />
+          <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Unavailable since" htmlFor="since"><Input id="since" type="date" value={since} onChange={(e) => setSince(e.target.value)} /></Field>
+            <Button onClick={() => unavailable.mutate(since)} disabled={!since} loading={unavailable.isPending}>Record</Button>
+            <Button variant="secondary" onClick={() => unavailable.mutate(null)}>Mark available</Button>
+          </div>
+        </Card>
+        <ChangePassword />
+      </div>
+      {data.simulation_enabled && <>
+      <p className="eyebrow mb-3">Testing tools <span className="normal-case tracking-normal font-normal">(disable with ALAALA_ALLOW_SIMULATION=false)</span></p>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="Simulated date" icon={<CalendarClock className="size-[18px]" />} description={`Release decisions currently use ${formatDate(data.today)}.`} />
@@ -58,21 +88,6 @@ export default function Simulation() {
           </div>
         </Card>
         <Card>
-          <CardHeader title="Trustee availability" icon={<UserX className="size-[18px]" />} description={owner?.trustee_unavailable_since ? `Trustee unavailable since ${formatDate(owner.trustee_unavailable_since)}` : 'Trustee is available.'} />
-          <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
-            <Field label="Unavailable since" htmlFor="since"><Input id="since" type="date" value={since} onChange={(e) => setSince(e.target.value)} /></Field>
-            <Button onClick={() => unavailable.mutate(since)} disabled={!since} loading={unavailable.isPending}>Record</Button>
-            <Button variant="secondary" onClick={() => unavailable.mutate(null)}>Mark available</Button>
-          </div>
-        </Card>
-        <Card>
-          <CardHeader title="Death trigger" icon={<HeartCrack className="size-[18px]" />} description="Freezes the active policy permanently. This cannot be undone." />
-          <div className="px-5 pb-5 flex flex-col gap-3">
-            <Field label={`Type “${data.death_confirmation_phrase}”`} htmlFor="confirm"><Input id="confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
-            <Button variant="danger" onClick={() => death.mutate()} disabled={confirm !== data.death_confirmation_phrase || owner?.status === 'deceased'} loading={death.isPending}>Record death trigger</Button>
-          </div>
-        </Card>
-        <Card>
           <CardHeader title="Tamper demonstration" icon={<Hammer className="size-[18px]" />} description="Alters one stored record directly in the database (as an attacker with DB access could) to show detection." />
           <div className="px-5 pb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
             <Field label="Chain position" htmlFor="seq"><Input id="seq" type="number" min={1} value={seq} onChange={(e) => setSeq(e.target.value)} /></Field>
@@ -81,6 +96,7 @@ export default function Simulation() {
           {tamper.isSuccess && <div className="px-5 pb-5"><Alert tone="warn">Record altered. Sign in as the owner and open Vault & integrity to see it detected.</Alert></div>}
         </Card>
       </div>
+      </>}
     </>
   )
 }

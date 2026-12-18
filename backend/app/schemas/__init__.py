@@ -109,3 +109,13 @@ class TrusteeUnavailableIn(Strict):
 class TamperIn(Strict):
     owner_handle: str
     sequence: int = Field(ge=1)
+
+
+class ChangePasswordIn(Strict):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=10, max_length=200)
+
+
+class BeneficiaryLoginIn(Strict):
+    email: EmailStr | None = None
+    password: str = Field(min_length=10, max_length=200)

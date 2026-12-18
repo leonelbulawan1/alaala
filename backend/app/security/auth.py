@@ -35,7 +35,7 @@ def verify_password(password: str, hashed: str) -> bool:
 def create_token(user: m.User) -> str:
     s = get_settings()
     now = datetime.now(timezone.utc)
-    payload = {"sub": user.id, "role": user.role, "iat": now,
+    payload = {"sub": user.id, "role": user.role, "iat": now.timestamp(),
                "exp": now + timedelta(minutes=s.access_token_minutes)}
     return jwt.encode(payload, s.effective_secret(), algorithm=ALGORITHM)
 
@@ -75,6 +75,11 @@ def current_identity(authorization: str | None = Header(default=None),
     user = db.get(m.User, payload.get("sub"))
     if not user or not user.is_active or user.role != payload.get("role"):
         raise Unauthenticated("unknown user")
+    if user.password_changed_at is not None:
+        changed = user.password_changed_at
+        changed = changed if changed.tzinfo else changed.replace(tzinfo=timezone.utc)
+        if float(payload.get("iat", 0)) < changed.timestamp():
+            raise Unauthenticated("token issued before password change")
     owner = db.query(m.Owner).filter_by(user_id=user.id).one_or_none() if user.role == "owner" else None
     ben = (db.query(m.Beneficiary).filter_by(user_id=user.id).one_or_none()
            if user.role == "beneficiary" else None)
@@ -129,6 +134,19 @@ limiter = RateLimiter()
 def client_key(request: Request, suffix: str) -> str:
     host = request.client.host if request.client else "unknown"
     return f"{suffix}:{host}"
+
+
+def set_password(user: m.User, password: str) -> None:
+    validate_password(password)
+    user.password_hash = hash_password(password)
+    user.password_changed_at = datetime.now(timezone.utc)
+
+
+def validate_password(password: str) -> None:
+    from app.exceptions import ValidationFailed
+    if len(password) < 10 or password.lower() == password and password.isalpha():
+        raise ValidationFailed("weak password",
+                               public_message="Use at least 10 characters, mixing letters with numbers or symbols.")
 
 
 def authenticate(db: Session, email: str, password: str) -> m.User:

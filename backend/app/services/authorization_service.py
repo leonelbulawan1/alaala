@@ -87,18 +87,24 @@ def build_knowledge_base(db: Session, owner: m.Owner) -> KnowledgeBase:
     )
 
 
-def access_map(db: Session, owner: m.Owner, beneficiary_handle: str, today: date) -> dict[str, str]:
+def facts_for(db: Session, owner: m.Owner) -> str:
+    """Snapshot of every Prolog fact for one owner (compiled policy + runtime metadata)."""
+    return build_knowledge_base(db, owner).all_facts()
+
+
+def access_map(db: Session, owner: m.Owner, beneficiary_handle: str, today: date,
+               facts: str | None = None) -> dict[str, str]:
     """{entry_id: highest permitted level} for one beneficiary, decided by Prolog."""
-    kb = build_knowledge_base(db, owner)
-    return engine().access_map(kb.all_facts(), beneficiary_handle, today)
+    return engine().access_map(facts if facts is not None else facts_for(db, owner), beneficiary_handle, today)
 
 
 def require(db: Session, owner: m.Owner, beneficiary_handle: str, entry_id: str, level: str,
-            today: date, actor: m.User | None = None) -> None:
-    """Raise AccessDenied unless Prolog proves the permission."""
-    kb = build_knowledge_base(db, owner)
+            today: date, actor: m.User | None = None, facts: str | None = None) -> None:
+    """Raise AccessDenied unless Prolog proves the permission. ``facts`` lets one
+    request reuse a single consistent snapshot instead of rebuilding it."""
     try:
-        ok = engine().permitted(kb.all_facts(), beneficiary_handle, entry_id, level, today)
+        ok = engine().permitted(facts if facts is not None else facts_for(db, owner),
+                                beneficiary_handle, entry_id, level, today)
     except AuthorizationUnavailable:
         audit(db, "authorization.unavailable", owner_id=owner.id, actor=actor, outcome="error")
         db.commit()

@@ -210,7 +210,7 @@ def test_custody_transfer_flow(client):
     admin = login(client, "admin")
     set_date(client, date(2041, 4, 1))
     client.post("/api/admin/death-trigger", json={"owner_handle": "adam_santos",
-                                                   "confirmation": "CONFIRM DEATH TRIGGER SIMULATION"}, headers=admin)
+                                                   "confirmation": "CONFIRM DEATH TRIGGER"}, headers=admin)
     adam = login(client, "adam_jr")
     assert client.get("/api/custody/status", headers=adam).status_code == 403
     r = client.put("/api/admin/trustee-unavailable", json={"owner_handle": "adam_santos", "since": "2041-01-01"},

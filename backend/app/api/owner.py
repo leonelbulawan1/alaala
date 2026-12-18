@@ -4,6 +4,7 @@ policies, vault integrity and security events."""
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -11,9 +12,9 @@ from sqlalchemy.orm import Session
 from app.database import models as m
 from app.database.session import get_db
 from app.exceptions import NotFound, PolicyFrozen, ValidationFailed
-from app.schemas import (BeneficiaryIn, EntryIn, OwnerSettingsIn, PolicyIn, PreviewIn, RevisionIn,
+from app.schemas import (BeneficiaryIn, BeneficiaryLoginIn, EntryIn, OwnerSettingsIn, PolicyIn, PreviewIn, RevisionIn,
                          TrusteeIn)
-from app.security.auth import Identity, hash_password, require_owner
+from app.security.auth import Identity, require_owner, set_password
 from app.services import authorization_service as authz
 from app.services import policy_service, vault_service
 from app.services.common import audit, today
@@ -126,6 +127,11 @@ def create_entry(body: EntryIn, identity: Identity = Depends(require_owner), db:
     owner = _alive(identity)
     if body.entry_type == "letter" and not body.recipient:
         raise ValidationFailed("recipient", public_message="Choose who the letter is addressed to.")
+    if body.entry_date > date.today() + timedelta(days=1):
+        raise ValidationFailed("future date", public_message="An entry cannot be dated in the future.")
+    if body.entry_type == "letter" and not db.query(m.Beneficiary).filter_by(owner_id=owner.id,
+                                                                            handle=body.recipient).first():
+        raise ValidationFailed("recipient", public_message="The recipient must be a registered beneficiary.")
     row = vault_service.create_entry(db, owner, identity.user, entry_type=body.entry_type, title=body.title,
                                      content=body.content, entry_date=body.entry_date, tags=body.tags,
                                      writing_mode=body.writing_mode, recipient=body.recipient)
@@ -177,6 +183,7 @@ def list_beneficiaries(identity: Identity = Depends(require_owner), db: Session 
         out.append({
             "id": b.id, "handle": b.handle, "display_name": b.display_name, "relationship": b.relationship_label,
             "status": b.status, "has_login": b.user_id is not None,
+            "login_email": db.get(m.User, b.user_id).email if b.user_id else None,
             "protocol": protos.get(b.handle),
             "releases": [{"title": r.title, "release_date": r.release_date.isoformat()}
                          for r in releases if r.beneficiary_handle == b.handle],
@@ -202,7 +209,8 @@ def add_beneficiary(body: BeneficiaryIn, identity: Identity = Depends(require_ow
             raise ValidationFailed("pw", public_message="Set an initial password for the beneficiary's login.")
         if db.query(m.User).filter_by(email=body.email.lower()).first():
             raise ValidationFailed("email", public_message="An account with that email already exists.")
-        user = m.User(email=body.email.lower(), password_hash=hash_password(body.password), role="beneficiary")
+        user = m.User(email=body.email.lower(), password_hash="!", role="beneficiary")
+        set_password(user, body.password)
         db.add(user)
         db.flush()
         user_id = user.id
@@ -225,6 +233,44 @@ def revoke_beneficiary(beneficiary_id: str, identity: Identity = Depends(require
     audit(db, "beneficiary.revoked", owner_id=owner.id, actor=identity.user, outcome="info", handle=b.handle)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/beneficiaries/{beneficiary_id}/reinstate", tags=["Beneficiaries"])
+def reinstate_beneficiary(beneficiary_id: str, identity: Identity = Depends(require_owner),
+                          db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    b = db.get(m.Beneficiary, beneficiary_id)
+    if not b or b.owner_id != owner.id:
+        raise NotFound("beneficiary")
+    b.status = "active"
+    audit(db, "beneficiary.reinstated", owner_id=owner.id, actor=identity.user, outcome="info", handle=b.handle)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/beneficiaries/{beneficiary_id}/login", tags=["Beneficiaries"])
+def set_beneficiary_login(beneficiary_id: str, body: BeneficiaryLoginIn, identity: Identity = Depends(require_owner),
+                          db: Session = Depends(get_db)):
+    """Give a beneficiary a login, or reset their password (all their sessions are signed out)."""
+    owner = _alive(identity)
+    b = db.get(m.Beneficiary, beneficiary_id)
+    if not b or b.owner_id != owner.id:
+        raise NotFound("beneficiary")
+    if b.user_id:
+        user = db.get(m.User, b.user_id)
+    else:
+        if not body.email:
+            raise ValidationFailed("email", public_message="Enter an email for the new login.")
+        if db.query(m.User).filter_by(email=body.email.lower()).first():
+            raise ValidationFailed("email", public_message="An account with that email already exists.")
+        user = m.User(email=body.email.lower(), password_hash="!", role="beneficiary")
+        db.add(user)
+        db.flush()
+        b.user_id = user.id
+    set_password(user, body.password)
+    audit(db, "beneficiary.login_set", owner_id=owner.id, actor=identity.user, outcome="info", handle=b.handle)
+    db.commit()
+    return {"ok": True, "email": user.email}
 
 
 @router.put("/trustee", tags=["Beneficiaries"])

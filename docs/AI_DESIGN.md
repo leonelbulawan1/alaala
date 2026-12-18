@@ -9,7 +9,8 @@ Code: `backend/app/ai/` — `providers/` (model), `tools/` (tools), `prompts/` (
 |---|---|
 | Abstraction | `LLMProvider.complete(messages, tools) -> ModelTurn(text | tool_calls)` (`providers/base.py`) |
 | Default provider | `mock` — `MockProvider`, a **deterministic rule-based planner, not a language model**. Used for development, demos without credentials and all automated tests. Reported as `provider: mock`, `is_real_model: false` and labelled in the UI. |
-| Real provider | `openai_compatible` — `OpenAICompatibleProvider`, any service that implements the OpenAI Chat Completions API with tool calling (OpenAI, Azure OpenAI, OpenRouter, Groq, Together, local Ollama/vLLM…). |
+| Production provider | `anthropic` — `AnthropicProvider` (`providers/anthropic.py`): Claude via the Messages API with native tool use; default model `claude-sonnet-5-5` (`claude-haiku-5-5` for lower cost); retries on 429/5xx/529 with back-off; 4xx errors fail safely. |
+| Other provider | `openai_compatible` — any service implementing the OpenAI Chat Completions API with tool calling. |
 | Configuration | `ALAALA_AI_PROVIDER`, `ALAALA_AI_MODEL`, `ALAALA_AI_BASE_URL`, `ALAALA_AI_API_KEY`, `ALAALA_AI_TIMEOUT_SECONDS` (backend environment only) |
 | Parameters | `temperature = 0`, `tool_choice = auto`, at most 6 model turns per question |
 | Purpose | turn authorized diary material into a short, kind, cited answer |
@@ -17,11 +18,23 @@ Code: `backend/app/ai/` — `providers/` (model), `tools/` (tools), `prompts/` (
 
 No specific commercial model is required. Choose any tool-calling model and set `ALAALA_AI_MODEL`.
 
-**Limitations.** The mock understands a handful of question shapes (mentions of “me”, letters, topic keywords).
+**Conversation context.** Up to `ALAALA_AI_CONTEXT_QUESTIONS` earlier *questions* (never earlier answers) are sent
+as context so follow-ups like “tell me more” work. “New conversation” clears it.
+
+**Model-written summaries.** With a real model, a summary-level entry is summarised by an isolated call that has no
+tools and sees only that one authorized entry. The result is discarded (deterministic summary used instead) if it
+shares more than 7 consecutive words with the entry or exceeds 80 words — summary permission can therefore never
+turn into verbatim disclosure.
+
+**Saved history is re-authorised.** Each stored answer records (server-side only) which entries it cited. When the
+history is loaded, Prolog is asked again; an answer whose sources are no longer permitted is withdrawn.
+
+**Limitations.** The deterministic assistant understands common question shapes (mentions of “me”, letters,
+topics and synonyms, years, short follow-ups).
 Summaries are produced deterministically by `functional.pipeline.summarize` (third-person, truncated gist), which is
-safe but less fluent than an LLM. The real provider is implemented but **was not exercised against a live model in
-this repository's automated tests** (no credentials in the test environment); all reported AI test results use the
-mock or scripted adversarial providers.
+safe but less fluent than an LLM. The Claude provider is tested against a **simulated Anthropic API** (request/response
+format, tool use, retries, isolation of restricted content); it has **not been run against the live Anthropic API**
+from the build environment (no key). Rehearse once after deployment.
 
 ## B. Tools
 

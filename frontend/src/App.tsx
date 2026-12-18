@@ -18,6 +18,7 @@ const Settings = lazy(() => import('./pages/owner/Settings'))
 const PortalHome = lazy(() => import('./pages/portal/Portal').then((m) => ({ default: m.PortalHome })))
 const Assistant = lazy(() => import('./pages/portal/Portal').then((m) => ({ default: m.Assistant })))
 const Memories = lazy(() => import('./pages/portal/Portal').then((m) => ({ default: m.Memories })))
+const Account = lazy(() => import('./pages/portal/Portal').then((m) => ({ default: m.Account })))
 const Letters = lazy(() => import('./pages/portal/Portal').then((m) => ({ default: m.Letters })))
 const Simulation = lazy(() => import('./pages/admin/Simulation'))
 
@@ -76,6 +77,7 @@ export default function App() {
           <Route path="assistant" element={<Assistant />} />
           <Route path="memories" element={<Memories />} />
           <Route path="letters" element={<Letters />} />
+          <Route path="account" element={<Account />} />
         </Route>
         <Route path="/admin" element={<RequireRole role="admin" />}>
           <Route index element={<Simulation />} />

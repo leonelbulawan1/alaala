@@ -5,6 +5,7 @@ import { get, patch } from '../../services/api'
 import type { Dashboard, Health, WritingModeCode } from '../../types/api'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, Select, Spinner } from '../../components/common/ui'
 import { ModePicker } from '../../components/diary/ModePicker'
+import { ChangePassword } from '../../components/common/ChangePassword'
 
 export default function Settings() {
   const qc = useQueryClient()
@@ -41,12 +42,15 @@ export default function Settings() {
           </div>
         </Card>
         <div className="flex flex-col gap-6">
+          <ChangePassword />
           <Card>
             <CardHeader title="AI configuration" icon={<Bot className="size-[18px]" />} description="Configured on the server through environment variables. Keys never reach the browser." />
             <div className="px-5 pb-5 text-[13.5px] space-y-2">
               {health.data ? (<>
                 <div className="flex justify-between"><span className="text-muted">Provider</span><span className="font-mono">{health.data.ai_provider}</span></div>
-                {health.data.ai_is_mock && <Alert tone="warn">Development mode: a deterministic rule-based mock is answering. It is not a language model.</Alert>}
+                {health.data.ai_is_mock
+                  ? <Alert tone="warn">Development mode: a deterministic rule-based assistant is answering. It is not a language model.</Alert>
+                  : <Alert tone="ok">A real AI model answers beneficiaries’ questions, using only entries your policy permits.</Alert>}
               </>) : <Spinner />}
             </div>
           </Card>

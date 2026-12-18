@@ -11,7 +11,7 @@ export class ApiError extends Error {
   fields: { field: string; message: string }[]
 
   constructor(status: number, body: ApiErrorBody | null) {
-    super(body?.error?.message ?? (status === 0 ? 'Cannot reach the Alaala server.' : 'Something went wrong.'))
+    super(body?.error?.message ?? (status === 0 ? 'Cannot reach the Alaala server. If it was idle it can take up to a minute to wake up — please try again.' : 'Something went wrong.'))
     this.status = status
     this.code = body?.error?.code ?? 'unknown'
     this.line = body?.error?.location?.line ?? null

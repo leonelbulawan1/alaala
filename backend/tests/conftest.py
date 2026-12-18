@@ -15,8 +15,46 @@ os.environ.setdefault("ALAALA_AI_PROVIDER", "mock")
 os.environ.setdefault("ALAALA_ALLOW_SIMULATION", "true")
 
 
+PG_URL = os.environ.get("ALAALA_TEST_POSTGRES_URL")  # e.g. postgresql+psycopg://alaala:alaala@localhost/postgres
+
+
+def _pg(dbname: str) -> str:
+    base, _, _ = PG_URL.rpartition("/")
+    return f"{base}/{dbname}"
+
+
 @pytest.fixture(scope="session")
-def template_db(tmp_path_factory) -> Path:
+def template_db(tmp_path_factory):
+    if PG_URL:
+        yield from _pg_template()
+        return
+    yield _sqlite_template(tmp_path_factory)
+
+
+def _pg_template():
+    """PostgreSQL mode: migrate + seed one template database, clone it per test."""
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database.migrate import upgrade
+    from app.database.session import make_engine
+    from app.seed import seed
+
+    admin = make_engine(PG_URL).execution_options(isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        for name in ("alaala_test", "alaala_tpl"):
+            c.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        c.execute(text("CREATE DATABASE alaala_tpl"))
+    engine = make_engine(_pg("alaala_tpl"))
+    upgrade(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as db:
+        assert seed(db)["seeded"]
+    engine.dispose()
+    yield admin
+    admin.dispose()
+
+
+def _sqlite_template(tmp_path_factory) -> Path:
     from app.database.migrate import upgrade
     from app.database.session import make_engine
     from sqlalchemy.orm import sessionmaker
@@ -34,6 +72,16 @@ def template_db(tmp_path_factory) -> Path:
 
 @pytest.fixture()
 def db_url(template_db, tmp_path) -> str:
+    if PG_URL:
+        from sqlalchemy import text
+
+        from app.database import session as dbs
+        if dbs._engine is not None:
+            dbs._engine.dispose()
+        with template_db.connect() as c:
+            c.execute(text("DROP DATABASE IF EXISTS alaala_test WITH (FORCE)"))
+            c.execute(text("CREATE DATABASE alaala_test TEMPLATE alaala_tpl"))
+        return _pg("alaala_test")
     target = tmp_path / "alaala.db"
     shutil.copy(template_db, target)
     return f"sqlite:///{target}"

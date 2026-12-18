@@ -38,13 +38,37 @@ where who whom why how which that this these those there here show tell give wri
 think thought feel felt any some all anything something everything have has had can could would should will
 please know want like just really much many more most so not no yes letter letters entry entries diary""".split())
 
+def stem(word: str) -> str:
+    """Tiny deterministic stemmer: enough to match 'kids'/'kid', 'graduated'/'graduation'."""
+    for suffix, repl in (("ations", "at"), ("ation", "at"), ("ings", ""), ("ing", ""), ("ied", "y"),
+                         ("ies", "y"), ("ed", ""), ("es", ""), ("s", "")):
+        if suffix == "es" and word.endswith("es") and not word[:-2].endswith(("s", "x", "z", "ch", "sh")):
+            continue
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3 and not word.endswith("ss"):
+            return word[: -len(suffix)] + repl
+    return word
+
+
+def query_terms(query: str) -> set[str]:
+    """Keywords from a question, plus topic names implied by synonyms (e.g. kids -> family)."""
+    words = [w for w in re.findall(r"[a-z]+", query.lower()[:300]) if w not in STOPWORDS and len(w) > 2]
+    terms = {stem(w) for w in words} | set(words)
+    for topic, keys in fp.TOPIC_LEXICON.items():
+        if any(w in keys or w == topic for w in words):
+            terms.add(topic)
+    return terms
+
+
 TOOL_SCHEMAS: list[dict] = [
     {"name": "search_authorized_entries",
      "description": "Search diary entries that this person is allowed to read (summary or full text). "
-                    "Returns opaque references, dates and the permitted level.",
+                    "Use short keywords (people, places, events, topics). Returns opaque references, dates and "
+                    "the permitted level. Search again with different keywords if nothing is found.",
      "parameters": {"type": "object", "properties": {
          "query": {"type": "string", "maxLength": 300},
-         "kind": {"type": "string", "enum": ["any", "text", "letter"]}},
+         "kind": {"type": "string", "enum": ["any", "text", "letter"]},
+         "year": {"type": "integer", "minimum": 1900, "maximum": 2200,
+                  "description": "Only entries written in this year"}},
          "required": ["query"], "additionalProperties": False}},
     {"name": "check_access",
      "description": "Ask the Prolog policy engine whether a level is permitted for a reference.",
@@ -89,6 +113,8 @@ class ToolBox:
     beneficiary: m.Beneficiary
     today: date
     access: dict[str, str]                     # entry_id -> level, from Prolog
+    facts: str | None = None                   # one Prolog fact snapshot for this question
+    summarizer: Callable[[str, str], str] | None = None  # optional model summariser (text, pronoun)
     refs: dict[str, RefInfo] = field(default_factory=dict)
     supplied: dict[str, str] = field(default_factory=dict)   # ref -> "summary" | "verbatim" | "citation"
     existence_count: int | None = None
@@ -148,20 +174,22 @@ class ToolBox:
         return info
 
     # ------------------------------------------------------------ tools
-    def search_authorized_entries(self, query: str, kind: str = "any") -> dict:
-        words = [w for w in re.findall(r"[a-z]+", query.lower()[:300]) if w not in STOPWORDS and len(w) > 2]
+    def search_authorized_entries(self, query: str, kind: str = "any", year: int | None = None) -> dict:
+        terms = query_terms(query)
         rows = self._rows("summary")
         if kind in ("text", "letter"):
             rows = [r for r in rows if r.entry_type == kind]
+        if year is not None:
+            rows = [r for r in rows if r.entry_date.year == int(year)]
         scored = []
         for r in rows:
-            haystack_meta = {t.tag for t in r.tags} | {t.topic for t in r.topics} | \
-                set(re.findall(r"[a-z]+", r.title.lower()))
-            body = set(re.findall(r"[a-z]+", r.processed_content.lower()))
-            score = sum(3 for w in words if w in haystack_meta) + sum(1 for w in words if w in body)
-            if words and score == 0:
+            meta = {t.tag for t in r.tags} | {t.topic for t in r.topics} | {n.name for n in r.names} | \
+                {stem(w) for w in re.findall(r"[a-z]+", r.title.lower())}
+            body = {stem(w) for w in re.findall(r"[a-z]+", r.processed_content.lower())}
+            score = sum(3 for w in terms if w in meta) + sum(1 for w in terms if w in body)
+            if terms and score == 0:
                 continue
-            if not words and kind == "any":
+            if not terms and kind == "any" and year is None:
                 continue  # an empty query does not list the vault
             scored.append((score, r))
         scored.sort(key=lambda sr: (-sr[0], sr[1].entry_date))
@@ -174,14 +202,16 @@ class ToolBox:
     def check_access(self, ref: str, level: str) -> dict:
         info = self._lookup(ref)
         try:
-            authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, level, self.today)
+            authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, level, self.today,
+                          facts=self.facts)
             return {"ref": info.ref, "level": level, "allowed": True}
         except AccessDenied:
             return {"ref": info.ref, "level": level, "allowed": False}
 
     def get_entry_content(self, ref: str) -> dict:
         info = self._lookup(ref)
-        authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, "verbatim", self.today)
+        authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, "verbatim", self.today,
+                      facts=self.facts)
         row = self.db.get(m.DiaryEntry, info.entry_id)
         rendered = row_to_entry(row).render("verbatim", pronoun=self.owner.pronoun)
         self.supplied[info.ref] = "verbatim"
@@ -190,9 +220,13 @@ class ToolBox:
 
     def get_entry_summary(self, ref: str) -> dict:
         info = self._lookup(ref)
-        authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, "summary", self.today)
+        authz.require(self.db, self.owner, self.beneficiary.handle, info.entry_id, "summary", self.today,
+                      facts=self.facts)
         row = self.db.get(m.DiaryEntry, info.entry_id)
-        summary = row_to_entry(row).summary(pronoun=self.owner.pronoun)
+        entry = row_to_entry(row)
+        summary = entry.summary(pronoun=self.owner.pronoun)
+        if self.summarizer is not None:
+            summary = self.summarizer(entry.processed_content, self.owner.pronoun) or summary
         self.supplied.setdefault(info.ref, "summary")
         return {"ref": info.ref, "date": info.date, "title": info.title, "summary": summary}
 

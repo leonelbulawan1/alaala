@@ -124,7 +124,7 @@ they left them. Nobody — not beneficiaries, not the app — can change them.
 version. Activation checks the owner status, then asks Prolog `may_modify_policy/1` (fails when deceased or frozen),
 and a SQLite trigger rejects any update to a frozen row. Access continues using the frozen version's facts.
 
-**Demo.** Admin → Death trigger (type the confirmation phrase) → Owner → Legacy policy shows *Frozen*, the editor is
+**Demo.** Admin → Record a death (type CONFIRM DEATH TRIGGER) → Owner → Legacy policy shows *Frozen*, the editor is
 read-only, *Activate* is gone; the API returns 409 `policy_frozen`. Maria still gets her family summaries.
 Then custody: Admin → simulated date **2041-04-01**, trustee unavailable since **2041-01-01** → Prolog custodian
 becomes `adam_jr`; sign in as Adam Jr. → Overview shows the custody panel (integrity only, no memories).
@@ -135,7 +135,7 @@ becomes `adam_jr`; sign in as Adam Jr. → Overview shows the custody panel (int
 claim is backed by tests that actually run.
 
 **Technical.** `docs/AI_USE_LOG.md` lists each AI-generated part, what changed and what was rejected. Verification
-evidence: 27 plunit tests, 114 pytest tests (real SWI-Prolog), Vitest component tests, 12 Playwright browser runs of
+evidence: 27 plunit tests, 128 pytest tests (real SWI-Prolog), Vitest component tests, 12 Playwright browser runs of
 the scenarios (desktop + mobile), generated `ACCESS_TEST_TABLE.md` and `PARSER_TESTS.md`. **Each team member must
 re-run these and personally review the code before signing the “verified by” column** — the log does not claim
 human verification that has not happened.

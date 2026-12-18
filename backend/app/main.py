@@ -7,6 +7,7 @@ Docs: http://localhost:8000/docs
 from __future__ import annotations
 
 import logging
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -33,14 +34,20 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=settings.cors_origin_regex or None,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    if settings.env == "production":
+        settings.effective_secret()  # refuses to start without ALAALA_SECRET_KEY
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
+        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
         response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -65,19 +72,21 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unexpected(_: Request, exc: Exception):
-        log.exception("unhandled error")
+        log.exception("unhandled error on %s %s", _.method, _.url.path)
         return JSONResponse(status_code=500, content={"error": {"code": "internal_error",
                                                                 "message": "Something went wrong. No information was shared."}})
 
     @app.get("/api/health", tags=["System health"])
     def health():
         st = authz.engine().status()
-        return {"status": "ok" if st.available else "degraded",
+        ai_ok = settings.ai_provider == "mock" or bool(settings.ai_api_key)
+        return {"status": "ok" if st.available and ai_ok else "degraded",
                 "prolog": {"available": st.available, "version": st.version, "message": st.message},
                 "authorization": "enforced" if st.available else "fail-closed (all access denied)",
                 "ai_provider": settings.ai_provider,
                 "ai_is_mock": settings.ai_provider == "mock",
-                "simulation_enabled": settings.allow_simulation,
+                "ai_configured": settings.ai_provider == "mock" or bool(settings.ai_api_key),
+                "simulation_enabled": settings.simulation_enabled,
                 "env": settings.env}
 
     for r in (auth.router, owner.router, portal.router, admin.router):

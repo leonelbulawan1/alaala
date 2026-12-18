@@ -27,13 +27,14 @@ const NAV: Record<Role, Item[]> = {
     { to: '/portal/assistant', label: 'Diary assistant', icon: MessageCircleHeart },
     { to: '/portal/memories', label: 'Memories', icon: BookOpen },
     { to: '/portal/letters', label: 'Letters', icon: Mail },
+    { to: '/portal/account', label: 'Account', icon: Settings },
   ],
   admin: [
-    { to: '/admin', label: 'Simulation console', icon: TimerReset, end: true },
+    { to: '/admin', label: 'Administration', icon: TimerReset, end: true },
   ],
 }
 
-const ROLE_LABEL: Record<Role, string> = { owner: 'Diary owner', beneficiary: 'Beneficiary', admin: 'Administrator (simulation)' }
+const ROLE_LABEL: Record<Role, string> = { owner: 'Diary owner', beneficiary: 'Beneficiary', admin: 'Administrator' }
 
 export function RequireRole({ role }: { role: Role }) {
   const { session } = useAuth()

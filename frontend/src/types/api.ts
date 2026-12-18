@@ -74,6 +74,7 @@ export interface BeneficiaryRow {
   relationship: string
   status: 'active' | 'revoked'
   has_login: boolean
+  login_email: string | null
   protocol: { grants: string[]; denials: string[] } | null
   releases: { title: string; release_date: string }[]
   custody_successor: boolean
@@ -145,7 +146,7 @@ export interface Quote { ref: string; date: string; title: string; entry_type: s
 
 export interface AssistantAnswer {
   answer: string
-  kind: 'existence' | 'summary' | 'verbatim' | 'no_record' | 'unverified' | 'error'
+  kind: 'existence' | 'summary' | 'verbatim' | 'no_record' | 'unverified' | 'error' | 'withdrawn'
   grounded: boolean
   citations: Citation[]
   quotes: Quote[]

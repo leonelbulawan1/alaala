@@ -8,9 +8,9 @@ from app.database import models as m
 from app.database.session import get_db
 from app.domain.models.people import validate_handle
 from app.exceptions import ValidationFailed
-from app.schemas import LoginIn, RegisterOwnerIn, TokenOut
+from app.schemas import ChangePasswordIn, LoginIn, RegisterOwnerIn, TokenOut
 from app.security.auth import (Identity, authenticate, client_key, create_token, current_identity,
-                               hash_password, limiter)
+                               limiter, set_password, verify_password)
 from app.services.common import audit
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -29,6 +29,8 @@ def _display_name(db: Session, user: m.User) -> str:
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     limiter.check(client_key(request, "login"), get_settings().login_rate_limit_per_minute)
+    # Per-account limit too: IP-based limits alone can be dodged by rotating addresses.
+    limiter.check(f"login-account:{body.email.strip().lower()}", get_settings().login_rate_limit_per_minute)
     try:
         user = authenticate(db, body.email, body.password)
     except Exception:
@@ -55,7 +57,8 @@ def register_owner(body: RegisterOwnerIn, request: Request, db: Session = Depend
         raise ValidationFailed("email taken", public_message="An account with that email already exists.")
     if db.query(m.Owner).filter_by(handle=handle).first():
         raise ValidationFailed("handle taken", public_message="That handle is already in use.")
-    user = m.User(email=email, password_hash=hash_password(body.password), role="owner")
+    user = m.User(email=email, password_hash="!", role="owner")
+    set_password(user, body.password)
     db.add(user)
     db.flush()
     owner = m.Owner(user_id=user.id, handle=handle, display_name=body.display_name, pronoun=body.pronoun)
@@ -77,3 +80,18 @@ def me(identity: Identity = Depends(current_identity)):
     if identity.role == "admin":
         out |= {"display_name": "Administrator"}
     return out
+
+
+@router.post("/change-password")
+def change_password(body: ChangePasswordIn, request: Request, identity: Identity = Depends(current_identity),
+                    db: Session = Depends(get_db)):
+    """Change your own password. Every previously issued token stops working."""
+    limiter.check(client_key(request, "password"), get_settings().login_rate_limit_per_minute)
+    user = db.get(m.User, identity.user.id)
+    if not verify_password(body.current_password, user.password_hash):
+        from app.exceptions import AuthenticationFailed
+        raise AuthenticationFailed("bad current password", public_message="Your current password is incorrect.")
+    set_password(user, body.new_password)
+    audit(db, "auth.password_changed", actor=user, outcome="allow")
+    db.commit()
+    return TokenOut(access_token=create_token(user), role=user.role, display_name=_display_name(db, user))

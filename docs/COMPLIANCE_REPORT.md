@@ -27,7 +27,7 @@ Legend: **✅ Implemented and tested** · **🟡 Implemented but not fully teste
 | Recursive-descent parser works | ✅ | parser tests incl. 12 located errors |
 | Interpreter works | ✅ | 6 semantic-error tests + warnings |
 | Policies compile into actual Prolog facts | ✅ | `test_compile_sample_to_prolog_facts`; facts consumed by engine (`test_deny_rule_end_to_end`) |
-| Grounded AI Q&A works | ✅ (mock provider) / 🟡 (real LLM) | six scenarios; real provider implemented but not run against a live model |
+| Grounded AI Q&A works | ✅ (built-in assistant, simulated Claude API) / 🟡 (live Claude) | six scenarios; Claude provider tested against a simulated API, not the live service |
 | AI tools enforce authorization | ✅ | `test_authorized_vs_unauthorized_search`, `test_tools_reject_unknown_tools_ids_and_extra_args` |
 | AI answers contain valid citations | ✅ | scenarios 2 & 4, `test_fabricated_citation_is_not_presented_as_grounded` |
 
@@ -49,7 +49,7 @@ Legend: **✅ Implemented and tested** · **🟡 Implemented but not fully teste
 | Requirement | Status | Evidence |
 |---|---|---|
 | Frontend is functional | ✅ | Playwright 12/12 scenario runs; Vitest 8/8; production build OK |
-| Backend is functional | ✅ | pytest 114/114 |
+| Backend is functional | ✅ | pytest 128/128 on SQLite and on PostgreSQL |
 | Database persists data | ✅ | file-based SQLite; tests run on migrated DB files |
 | Prolog integration works | ✅ | real `swipl` in every authorization test |
 | API integration works | ✅ | FastAPI TestClient tests + browser tests through the real API |
@@ -83,3 +83,9 @@ Legend: **✅ Implemented and tested** · **🟡 Implemented but not fully teste
 
 ❌ Not implemented by design (mandatory work first; must be disclosed before development): voice entries, photo
 entries, vault-key splitting, timeline, mood summaries, group permissions, dead-man's-switch check-in.
+
+## Production upgrade (2026-12-18)
+
+See `docs/AUDIT_REPORT.md` for the 19 findings (all fixed) and `docs/DEPLOYMENT.md` for going online.
+Online deployment itself is 🟡: configuration is complete and the start-up sequence was verified on PostgreSQL,
+but the Docker build and the real Render/Vercel/Anthropic run must be done with the team's accounts.

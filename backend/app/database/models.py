@@ -38,6 +38,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(20))  # owner | beneficiary | admin
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Tokens issued before this moment are rejected (set on password change / reset).
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -242,7 +244,8 @@ class AISession(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"))
     provider: Mapped[str] = mapped_column(String(40))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 default=lambda: datetime.now(timezone.utc))
 
 
 class AIMessage(Base):
@@ -253,6 +256,8 @@ class AIMessage(Base):
     content: Mapped[str] = mapped_column(Text)
     response_kind: Mapped[str | None] = mapped_column(String(30), nullable=True)
     citations: Mapped[list] = mapped_column(JSON, default=list)
+    # Internal {ref: entry_id} map, used to re-check access before showing history. Never sent to clients.
+    cited_entry_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
@@ -274,15 +279,18 @@ def _block_entry_delete(mapper, connection, target):  # noqa: ANN001
     raise AppendOnlyViolation("diary_entries rows cannot be deleted")
 
 
-APPEND_ONLY_TRIGGERS = (
-    """CREATE TRIGGER IF NOT EXISTS diary_entries_no_update BEFORE UPDATE ON diary_entries
-       BEGIN SELECT RAISE(ABORT, 'diary_entries is append-only'); END;""",
-    """CREATE TRIGGER IF NOT EXISTS diary_entries_no_delete BEFORE DELETE ON diary_entries
-       BEGIN SELECT RAISE(ABORT, 'diary_entries is append-only'); END;""",
-    """CREATE TRIGGER IF NOT EXISTS entry_tags_no_update BEFORE UPDATE ON entry_tags
-       BEGIN SELECT RAISE(ABORT, 'entry_tags is append-only'); END;""",
-    """CREATE TRIGGER IF NOT EXISTS entry_tags_no_delete BEFORE DELETE ON entry_tags
-       BEGIN SELECT RAISE(ABORT, 'entry_tags is append-only'); END;""",
+APPEND_ONLY_TABLES = ("diary_entries", "entry_tags", "entry_names", "entry_topics")
+
+SQLITE_TRIGGERS = tuple(
+    ddl
+    for table in APPEND_ONLY_TABLES
+    for ddl in (
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_no_update BEFORE UPDATE ON {table}
+            BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END;""",
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_no_delete BEFORE DELETE ON {table}
+            BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END;""",
+    )
+) + (
     """CREATE TRIGGER IF NOT EXISTS policy_versions_no_delete BEFORE DELETE ON policy_versions
        BEGIN SELECT RAISE(ABORT, 'policy history is preserved'); END;""",
     """CREATE TRIGGER IF NOT EXISTS policy_versions_frozen_guard BEFORE UPDATE ON policy_versions
@@ -294,9 +302,40 @@ APPEND_ONLY_TRIGGERS = (
        BEGIN SELECT RAISE(ABORT, 'policy versions are immutable'); END;""",
 )
 
+POSTGRES_TRIGGERS = (
+    """CREATE OR REPLACE FUNCTION alaala_reject_change() RETURNS trigger AS $$
+       BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql""",
+    """CREATE OR REPLACE FUNCTION alaala_policy_guard() RETURNS trigger AS $$
+       BEGIN
+         IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'policy history is preserved'; END IF;
+         IF NEW.source <> OLD.source OR NEW.compiled_facts <> OLD.compiled_facts THEN
+           RAISE EXCEPTION 'policy versions are immutable'; END IF;
+         IF OLD.frozen AND (NOT NEW.frozen OR NEW.status <> OLD.status) THEN
+           RAISE EXCEPTION 'frozen policy cannot change'; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql""",
+    *(ddl for table in APPEND_ONLY_TABLES for ddl in (
+        f"DROP TRIGGER IF EXISTS {table}_no_update ON {table}",
+        f"""CREATE TRIGGER {table}_no_update BEFORE UPDATE OR DELETE ON {table}
+            FOR EACH ROW EXECUTE FUNCTION alaala_reject_change()""",
+    )),
+    "DROP TRIGGER IF EXISTS policy_versions_guard ON policy_versions",
+    """CREATE TRIGGER policy_versions_guard BEFORE UPDATE OR DELETE ON policy_versions
+       FOR EACH ROW EXECUTE FUNCTION alaala_policy_guard()""",
+)
+
 
 def install_append_only_triggers(connection) -> None:
-    if connection.dialect.name != "sqlite":
-        return  # PostgreSQL equivalents are documented in docs/SYSTEM_ARCHITECTURE.md
-    for ddl in APPEND_ONLY_TRIGGERS:
+    """Database-level append-only and frozen-policy guarantees (idempotent)."""
+    dialect = connection.dialect.name
+    ddl_list = SQLITE_TRIGGERS if dialect == "sqlite" else POSTGRES_TRIGGERS if dialect == "postgresql" else ()
+    for ddl in ddl_list:
         connection.execute(text(ddl))
+
+
+def drop_entry_update_guard(connection) -> None:
+    """Used ONLY by the development tamper demonstration."""
+    if connection.dialect.name == "postgresql":
+        connection.execute(text("DROP TRIGGER IF EXISTS diary_entries_no_update ON diary_entries"))
+    else:
+        connection.execute(text("DROP TRIGGER IF EXISTS diary_entries_no_update"))

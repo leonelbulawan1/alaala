@@ -96,24 +96,62 @@ def ask(body: QuestionIn, request: Request, identity: Identity = Depends(require
         session = m.AISession(user_id=identity.user.id, owner_id=owner.id, provider=get_settings().ai_provider)
         db.add(session)
         db.flush()
+    n_ctx = get_settings().ai_context_questions
+    earlier = [x.content for x in db.query(m.AIMessage).filter_by(session_id=session.id, role="user")
+               .order_by(m.AIMessage.id.desc()).limit(n_ctx).all()][::-1] if n_ctx > 0 else []
     db.add(m.AIMessage(session_id=session.id, role="user", content=body.question))
     db.commit()
-    answer = assistant.ask(db, owner, identity.beneficiary, identity.user, body.question, today(db))
+    answer = assistant.ask(db, owner, identity.beneficiary, identity.user, body.question, today(db),
+                           context=earlier)
     db.add(m.AIMessage(session_id=session.id, role="assistant", content=answer.answer, response_kind=answer.kind,
-                       citations=answer.citations, grounded=answer.grounded))
+                       citations=answer.citations, cited_entry_ids=answer.entry_ids, grounded=answer.grounded))
     db.commit()
     return answer.to_dict()
 
 
+@router.post("/assistant/sessions", status_code=201, tags=["AI assistant"])
+def new_conversation(identity: Identity = Depends(require_beneficiary), db: Session = Depends(get_db)):
+    """Start a fresh conversation (earlier questions stop being used as context)."""
+    s = m.AISession(user_id=identity.user.id, owner_id=identity.beneficiary.owner_id,
+                    provider=get_settings().ai_provider)
+    db.add(s)
+    db.commit()
+    return {"session_id": s.id}
+
+
 @router.get("/assistant/history", tags=["AI assistant"])
 def history(identity: Identity = Depends(require_beneficiary), db: Session = Depends(get_db)):
+    """The current conversation. Earlier answers are re-checked against TODAY's Prolog
+    decision: if access to a cited entry was narrowed since, the answer is withheld."""
     session = (db.query(m.AISession).filter_by(user_id=identity.user.id).order_by(m.AISession.created_at.desc())
                .first())
     if not session:
-        return []
+        return {"session_id": None, "messages": []}
     msgs = db.query(m.AIMessage).filter_by(session_id=session.id).order_by(m.AIMessage.id).all()
-    return [{"role": x.role, "content": x.content, "kind": x.response_kind, "citations": x.citations,
-             "grounded": x.grounded, "created_at": x.created_at.isoformat()} for x in msgs]
+    owner = _owner(db, identity)
+    needs_check = any(x.cited_entry_ids for x in msgs)
+    access = authz.access_map(db, owner, identity.beneficiary.handle, today(db)) if needs_check else {}
+    rank = {"existence": 1, "summary": 2, "verbatim": 3, "citation": 2}
+    out = []
+    for x in msgs:
+        item = {"role": x.role, "content": x.content, "kind": x.response_kind, "citations": x.citations or [],
+                "quotes": [], "grounded": x.grounded, "created_at": x.created_at.isoformat()}
+        ids = x.cited_entry_ids or {}
+        if ids:
+            levels = {c["ref"]: c.get("level", "summary") for c in (x.citations or [])}
+            still_ok = all(rank.get(access.get(eid, ""), 0) >= rank.get(levels.get(ref, "summary"), 2)
+                           for ref, eid in ids.items())
+            if not still_ok:
+                item |= {"content": "This earlier answer is no longer available.", "kind": "withdrawn",
+                         "citations": [], "grounded": True}
+            else:
+                for c in x.citations or []:
+                    if c.get("level") == "verbatim" and c["ref"] in ids:
+                        row = db.get(m.DiaryEntry, ids[c["ref"]])
+                        item["quotes"].append({"ref": c["ref"], "date": c["date"], "title": row.title,
+                                               "entry_type": row.entry_type, "content": row.original_content})
+        out.append(item)
+    return {"session_id": session.id, "messages": out}
 
 
 @router.get("/custody/status", tags=["Custody"])

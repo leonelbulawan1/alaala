@@ -1,6 +1,7 @@
 # Test Results
 
-Recorded on 2026-12-18 in the build environment (Ubuntu 24.04, Python 3.13, Node 22, SWI-Prolog 9.0.4).
+Recorded on 2026-12-18 (production upgrade) in the build environment (Ubuntu 24.04, Python 3.13, Node 22,
+SWI-Prolog 9.0.4, PostgreSQL 16).
 These are the actual outputs of the commands shown. Re-run them on your own machine before the defense and
 replace this file with your results.
 
@@ -17,7 +18,10 @@ $ cd backend && swipl -g "consult('prolog/tests/access_tests.pl'), run_tests" -t
 
 ```
 $ cd backend && python -m pytest -q
-114 passed in 20.17s
+128 passed in 29.60s
+
+$ ALAALA_TEST_POSTGRES_URL=postgresql+psycopg://…/postgres python -m pytest -q     # same suite on PostgreSQL 16
+128 passed in 32.41s
 ```
 
 | Suite | File | Tests | Result |
@@ -30,10 +34,11 @@ $ cd backend && python -m pytest -q
 | AI tools/citations + owner API | tests/integration/test_ai_and_api.py | 17 | passed |
 | Security | tests/security/test_security.py | 14 | passed |
 | Six instructor scenarios | tests/end_to_end/test_instructor_scenarios.py | 7 | passed |
-| **Total** | | **114** | **114 passed** |
+| Production features (Claude provider vs simulated API, summaries guard, follow-ups, history re-authorisation, accounts, bootstrap) | tests/integration/test_production_features.py | 14 | passed |
+| **Total** | | **128** | **128 passed (SQLite) · 128 passed (PostgreSQL)** |
 
 Authorization in these tests is never mocked: every access decision runs `swipl`. The AI provider is the
-deterministic mock (or scripted adversarial fakes in `test_ai_and_api.py`). **No test calls a real language model.**
+deterministic mock (or scripted adversarial fakes in `test_ai_and_api.py`). **No test calls the live Anthropic API**; the Claude provider is tested against a simulated Anthropic endpoint.
 
 ## 3. Frontend — Vitest + React Testing Library
 
@@ -77,4 +82,8 @@ $ cd frontend && npm run test:e2e
 
 * All owner, beneficiary and landing screens were rendered headlessly at 1366×860 and 390×844; no page had
   horizontal overflow (`document.scrollWidth <= innerWidth`).
-* Not performed: tests against a real external LLM; tests on Windows/macOS; screen-reader testing.
+* Production start-up simulated: `ALAALA_ENV=production`, PostgreSQL, `python -m app.cli bootstrap`, Uvicorn with
+  proxy headers — admin created once, demo vault loaded once (refused without `ALAALA_DEMO_PASSWORD`), CORS allowed
+  the configured and Vercel-preview origins and blocked others, rate limits applied per client behind a proxy.
+* Not performed: Docker image build (registry blocked here), real Render/Vercel deployment, live Anthropic API,
+  Windows/macOS setup, screen-reader testing.

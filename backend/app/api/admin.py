@@ -1,8 +1,13 @@
-"""Administrative SIMULATION endpoints (academic prototype only).
+"""Administrator endpoints.
 
-These exist so the defense can demonstrate time-based behaviour. They are
-disabled unless ALAALA_ALLOW_SIMULATION=true and always require the admin
-role. The death trigger here is NOT legal proof of death.
+Operations (always available to admins): record a verified death (freezes the
+policy), record trustee unavailability (custody is then decided by Prolog).
+
+Testing tools (only when simulation is enabled — off by default in
+production): simulated date, tamper demonstration.
+
+Recording a death here is an administrative act in this application; it is
+not legal proof of death.
 """
 
 from __future__ import annotations
@@ -22,11 +27,11 @@ from app.services import policy_service
 from app.services.common import SIMULATED_DATE_KEY, audit, today
 
 router = APIRouter(prefix="/api/admin", tags=["Simulation (admin)"])
-DEATH_CONFIRMATION = "CONFIRM DEATH TRIGGER SIMULATION"
+DEATH_CONFIRMATION = "CONFIRM DEATH TRIGGER"
 
 
 def _sim_enabled() -> None:
-    if not get_settings().allow_simulation:
+    if not get_settings().simulation_enabled:
         raise Forbidden("simulation disabled", public_message="Simulation tools are disabled.")
 
 
@@ -53,13 +58,12 @@ def overview(identity: Identity = Depends(require_admin), db: Session = Depends(
                        "trustee": t.handle if t else None,
                        "trustee_unavailable_since": t.unavailable_since.isoformat() if t and t.unavailable_since else None,
                        "custodian": custodian})
-    return {"today": today(db).isoformat(), "simulation_enabled": get_settings().allow_simulation,
+    return {"today": today(db).isoformat(), "simulation_enabled": get_settings().simulation_enabled,
             "owners": owners, "death_confirmation_phrase": DEATH_CONFIRMATION}
 
 
 @router.post("/death-trigger")
 def death_trigger(body: DeathTriggerIn, identity: Identity = Depends(require_admin), db: Session = Depends(get_db)):
-    _sim_enabled()
     if body.confirmation != DEATH_CONFIRMATION:
         raise ValidationFailed("confirmation", public_message=f"Type exactly: {DEATH_CONFIRMATION}")
     owner = _owner(db, body.owner_handle)
@@ -88,7 +92,6 @@ def simulated_date(body: SimulatedDateIn, identity: Identity = Depends(require_a
 @router.put("/trustee-unavailable")
 def trustee_unavailable(body: TrusteeUnavailableIn, identity: Identity = Depends(require_admin),
                         db: Session = Depends(get_db)):
-    _sim_enabled()
     owner = _owner(db, body.owner_handle)
     t = db.query(m.Trustee).filter_by(owner_id=owner.id).one_or_none()
     if not t:
@@ -115,7 +118,7 @@ def simulate_tamper(body: TamperIn, identity: Identity = Depends(require_admin),
         raise Forbidden("never in production")
     owner = _owner(db, body.owner_handle)
     conn = db.connection()
-    conn.execute(text("DROP TRIGGER IF EXISTS diary_entries_no_update"))
+    m.drop_entry_update_guard(conn)
     conn.execute(text("UPDATE diary_entries SET processed_content = processed_content || ' [altered]' "
                       "WHERE owner_id = :o AND sequence = :s"), {"o": owner.id, "s": body.sequence})
     m.install_append_only_triggers(conn)

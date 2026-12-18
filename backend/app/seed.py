@@ -66,8 +66,14 @@ def seed(db: Session) -> dict:
         if not db.get(m.EntryType, code):
             db.add(m.EntryType(code=code, label=label))
 
+    from app.core.config import get_settings
+    settings = get_settings()
+    if settings.env == "production" and not settings.demo_password:
+        raise RuntimeError("Set ALAALA_DEMO_PASSWORD before loading demo data in production")
+
     def user(key: str, role: str) -> m.User:
         email, pw = DEMO_ACCOUNTS[key]
+        pw = settings.demo_password or pw
         u = m.User(email=email, password_hash=hash_password(pw), role=role)
         db.add(u)
         db.flush()
@@ -102,10 +108,7 @@ def ensure_entry_types(db: Session) -> None:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    from app.database.migrate import upgrade
-    from app.database.session import configure, get_engine
+    import sys
 
-    SessionLocal = configure()
-    upgrade(get_engine())
-    with SessionLocal() as session:
-        print(seed(session))
+    from app.cli import main
+    sys.exit(main(["cli", "migrate"]) or main(["cli", "seed-demo"]))

@@ -94,7 +94,7 @@ def test_policy_modification_after_death_trigger(client, db):
     assert client.post("/api/admin/death-trigger", json={"owner_handle": "adam_santos", "confirmation": "yes"},
                        headers=admin).status_code == 422
     r = client.post("/api/admin/death-trigger", json={"owner_handle": "adam_santos",
-                                                      "confirmation": "CONFIRM DEATH TRIGGER SIMULATION"}, headers=admin)
+                                                      "confirmation": "CONFIRM DEATH TRIGGER"}, headers=admin)
     assert r.status_code == 200 and r.json()["owner_status"] == "deceased"
     frozen_version = r.json()["frozen_policy_version"]
     r = client.post("/api/policies/activate", json={"source": "default writing mode: verbatim"}, headers=owner)

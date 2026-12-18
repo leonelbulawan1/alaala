@@ -37,13 +37,17 @@ status of every requirement.
 - Beneficiary portal and AI diary assistant with permission-aware answers (existence / summary / verbatim / neutral).
 - Death-trigger simulation that freezes the active policy (enforced in Python, Prolog and SQLite triggers).
 - Security log, vault integrity report, fail-closed behaviour when Prolog is unavailable.
+- Real AI assistant powered by **Claude** (Anthropic) with follow-up questions, saved and re-authorised chat history.
+- Production-ready: PostgreSQL, Docker image with SWI-Prolog, Render + Vercel deployment, admin bootstrap,
+  password changes with token revocation. See **`docs/DEPLOYMENT.md`** and the review in **`docs/AUDIT_REPORT.md`**.
 
 ## Technology stack
 
 Frontend: React 19, TypeScript, Vite, Tailwind CSS 4, React Router, TanStack Query, React Hook Form, Zod, Lucide.
 Backend: Python 3.11+, FastAPI, Pydantic, SQLAlchemy 2, Alembic, Uvicorn, bcrypt, PyJWT.
 Logic: SWI-Prolog 9 (called as a subprocess — see `docs/PROLOG_RULES.md` §Integration).
-Database: SQLite (development); the schema is ORM-based so PostgreSQL can be introduced later.
+Database: SQLite for local development, PostgreSQL in production (both fully tested).
+AI: Anthropic Claude (production) or a deterministic built-in assistant (development/tests, no key needed).
 Tests: pytest, SWI-Prolog plunit, Vitest + React Testing Library, Playwright.
 
 ## System requirements
@@ -106,7 +110,8 @@ python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 alembic upgrade head            # create the schema (incl. append-only triggers)
-python -m app.seed              # fictional demo data (runs migrations too)
+python -m app.cli migrate       # or: python -m app.cli bootstrap (migrate + admin + optional demo)
+python -m app.cli seed-demo     # fictional demo data
 uvicorn app.main:app --reload --port 8000
 
 # 3. Frontend (new terminal)
@@ -124,9 +129,12 @@ All backend settings are `ALAALA_*` variables (see `.env.example`). Important on
 | `ALAALA_SECRET_KEY` | JWT signing key. Required in production. |
 | `ALAALA_DATABASE_URL` | Defaults to SQLite `backend/alaala.db`. |
 | `ALAALA_SWIPL` | Path to the SWI-Prolog executable. |
-| `ALAALA_AI_PROVIDER` | `mock` (default, deterministic, **not** a language model) or `openai_compatible`. |
+| `ALAALA_AI_PROVIDER` | `anthropic` (Claude), `mock` (default; deterministic, **not** a language model) or `openai_compatible`. |
 | `ALAALA_AI_MODEL`, `ALAALA_AI_BASE_URL`, `ALAALA_AI_API_KEY` | Real model configuration (backend only). |
-| `ALAALA_ALLOW_SIMULATION` | Enables the admin simulation console. Set `false` outside demos. |
+| `ALAALA_ALLOW_SIMULATION` | Enables testing tools (simulated date, tamper demo). Default: on in development, off in production. |
+| `ALAALA_ADMIN_EMAIL`, `ALAALA_ADMIN_PASSWORD` | First administrator, created by `python -m app.cli bootstrap`. |
+| `ALAALA_SEED_DEMO`, `ALAALA_DEMO_PASSWORD` | Load the fictional demo vault; in production every demo account uses `ALAALA_DEMO_PASSWORD`. |
+| `ALAALA_CORS_ORIGIN_REGEX` | Extra allowed origins, e.g. Vercel preview URLs. |
 | `VITE_API_BASE_URL` | Frontend → backend URL (default `http://localhost:8000`). |
 
 ### Database setup
@@ -145,7 +153,8 @@ triggers that reject `UPDATE`/`DELETE` on diary entries and changes to frozen po
 | Beneficiary – Jose (no protocol) | `jose@alaala.test` | `JoseDemo#2026` |
 | Administrator (simulation console) | `admin@alaala.test` | `AlaalaAdmin#2026` |
 
-These are demo-only values for fictional people. Change or remove them for any real deployment.
+These passwords apply to **local development only**. Online, every demo account uses the `ALAALA_DEMO_PASSWORD`
+you set on Render, and demo data is only loaded when `ALAALA_SEED_DEMO=true`.
 
 ## Demonstrating the six instructor scenarios
 
@@ -168,7 +177,8 @@ or individually:
 
 ```bash
 cd backend && swipl -q -g "consult('prolog/tests/access_tests.pl'), run_tests" -t halt   # 27 Prolog tests
-cd backend && python -m pytest -q                                                        # 114 tests (real SWI-Prolog)
+cd backend && python -m pytest -q                                                        # 128 tests (real SWI-Prolog)
+ALAALA_TEST_POSTGRES_URL=postgresql+psycopg://user:pass@localhost/postgres python -m pytest -q   # same suite on PostgreSQL
 cd frontend && npm test                                                                  # Vitest
 # Browser tests (servers running; backend started with ALAALA_LOGIN_RATE_LIMIT_PER_MINUTE=200 and fresh demo data):
 cd frontend && npx playwright install chromium && npm run test:e2e
@@ -182,6 +192,10 @@ python scripts/generate_parser_report.py    # docs/PARSER_TESTS.md
 ```
 
 Latest recorded results: `docs/TEST_RESULTS.md`.
+
+## Going online
+
+Backend on Render (Docker + PostgreSQL), frontend on Vercel, AI by Claude: step-by-step in **`docs/DEPLOYMENT.md`**.
 
 ## Troubleshooting
 

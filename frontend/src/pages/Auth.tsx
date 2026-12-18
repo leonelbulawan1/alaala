@@ -86,9 +86,6 @@ export function SignIn() {
       {as === 'owner'
         ? <p className="mt-6 text-[13.5px] text-muted">New here? <Link className="text-wine-700 underline underline-offset-2" to="/register">Create a diary</Link></p>
         : <p className="mt-6 text-[13.5px] text-muted">Beneficiary accounts are created by the diary owner.</p>}
-      <p className="mt-8 rounded-lg border border-line bg-white p-3 text-[12.5px] text-muted">
-        Demo (fictional) accounts are listed in the project README.
-      </p>
     </AuthShell>
   )
 }

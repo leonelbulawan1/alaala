@@ -28,7 +28,7 @@ def audit(db: Session, event_type: str, *, owner_id: str | None = None, actor: m
 def today(db: Session) -> date:
     """The date used for release decisions. In simulation mode an administrator
     may set a simulated date to demonstrate future releases."""
-    if get_settings().allow_simulation:
+    if get_settings().simulation_enabled:
         row = db.get(m.SystemSetting, SIMULATED_DATE_KEY)
         if row and row.value:
             return date.fromisoformat(row.value)

@@ -96,6 +96,28 @@ def _assert_vault_trusted(db: Session, owner_id: str) -> None:
         raise TamperDetected("refusing to append to a tampered chain", report=report)
 
 
+def _with_retry(fn):
+    """Two concurrent appends can race for the same sequence number; the unique
+    constraint rejects one, which is then retried once on the new chain head."""
+    from functools import wraps
+
+    from sqlalchemy.exc import IntegrityError
+
+    @wraps(fn)
+    def wrapper(db: Session, *args, **kwargs):
+        for attempt in range(2):
+            try:
+                return fn(db, *args, **kwargs)
+            except IntegrityError:
+                db.rollback()
+                if attempt == 1:
+                    from app.exceptions import AlaalaError
+                    raise AlaalaError("concurrent append", public_message="Another change was saved at the same "
+                                      "moment. Please try again.") from None
+    return wrapper
+
+
+@_with_retry
 def create_entry(db: Session, owner: m.Owner, actor: m.User, *, entry_type: str, title: str, content: str,
                  entry_date: date, tags: list[str], writing_mode: str | None = None,
                  recipient: str | None = None) -> m.DiaryEntry:
@@ -120,6 +142,7 @@ def create_entry(db: Session, owner: m.Owner, actor: m.User, *, entry_type: str,
     return row
 
 
+@_with_retry
 def revise_entry(db: Session, owner: m.Owner, actor: m.User, entry_id: str, *, content: str,
                  writing_mode: str | None = None, title: str | None = None) -> m.DiaryEntry:
     _assert_vault_trusted(db, owner.id)
