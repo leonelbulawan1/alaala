@@ -37,8 +37,9 @@ def seed_demo(db) -> str:
     a configuration problem is reported in the log instead."""
     from app.seed import seed
     s = get_settings()
-    if db.query(m.Owner).first():
-        return "demo: skipped (database already has owners)"
+    from app.seed import DEMO_ACCOUNTS
+    if db.query(m.User).filter_by(email=DEMO_ACCOUNTS["owner"][0]).first():
+        return "demo: skipped (demo vault already loaded)"
     if s.env == "production" and not s.demo_password:
         return "demo: WARNING skipped — set ALAALA_DEMO_PASSWORD to load the demo vault"
     return f"demo: {seed(db)}"

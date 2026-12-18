@@ -59,8 +59,8 @@ DEMO_ENTRIES = [
 
 
 def seed(db: Session) -> dict:
-    if db.query(m.User).filter_by(email=DEMO_ACCOUNTS["owner"][0]).first():
-        return {"seeded": False, "reason": "already seeded"}
+    if any(db.query(m.User).filter_by(email=e).first() for e, _ in DEMO_ACCOUNTS.values()):
+        return {"seeded": False, "reason": "demo accounts already exist"}
 
     for code, label in (("text", "Diary entry"), ("letter", "Letter")):
         if not db.get(m.EntryType, code):
