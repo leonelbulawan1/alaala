@@ -49,6 +49,24 @@ def seed_demo(db) -> str:
     return f"demo: {seed(db)}"
 
 
+def sync_demo_passwords(db) -> str:
+    """Keep the FICTIONAL demo accounts on the current ALAALA_DEMO_PASSWORD, so editing
+    the value on the host takes effect at the next deploy. Real accounts are never touched."""
+    from app.security.auth import hash_password, verify_password
+    from app.seed import DEMO_ACCOUNTS
+    pw = get_settings().demo_password
+    if not pw:
+        return "demo passwords: not configured"
+    changed = 0
+    for email, _ in DEMO_ACCOUNTS.values():
+        user = db.query(m.User).filter_by(email=email).first()
+        if user and not verify_password(pw, user.password_hash):
+            user.password_hash = hash_password(pw)
+            changed += 1
+    db.commit()
+    return f"demo passwords: {changed} demo account(s) updated to ALAALA_DEMO_PASSWORD"
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else "bootstrap"
     session_factory = configure()
@@ -60,6 +78,7 @@ def main(argv: list[str]) -> int:
             print(ensure_admin(db))
         if cmd == "seed-demo" or (cmd == "bootstrap" and get_settings().seed_demo):
             print(seed_demo(db))
+            print(sync_demo_passwords(db))
     if cmd == "check":
         from app.services.authorization_service import engine
         st = engine().status()

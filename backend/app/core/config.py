@@ -7,6 +7,7 @@ import warnings
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -53,6 +54,12 @@ class Settings(BaseSettings):
 
     login_rate_limit_per_minute: int = 10
     ask_rate_limit_per_minute: int = 30
+
+    @field_validator("demo_password", "admin_email", "admin_password", "ai_api_key", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        # A space accidentally pasted into a hosting dashboard should not lock anyone out.
+        return v.strip() if isinstance(v, str) else v
 
     @property
     def simulation_enabled(self) -> bool:
