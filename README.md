@@ -1,0 +1,2 @@
+# alaala
+build a diary
