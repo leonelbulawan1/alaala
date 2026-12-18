@@ -25,9 +25,9 @@ services:
       - key: ALAALA_AI_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: ALAALA_AI_MODEL
-        value: gemini-2.5-flash
-      - key: ALAALA_AI_REASONING_EFFORT
-        value: none
+        value: gemini-3.8-flash
+      - key: ALAALA_AI_REASONING_EFFORT   # Gemini 3 cannot turn thinking off; "low" keeps answers fast
+        value: low
       - key: ALAALA_AI_API_KEY          # your AI key (Gemini: aistudio.google.com/apikey)
         sync: false
       - key: ALAALA_ADMIN_EMAIL         # first administrator account
