@@ -118,15 +118,22 @@ def test_restricted_entries_never_reach_model(client, db):
         assert secret not in everything
 
 
-def test_provider_failure_is_safe(client):
+def test_provider_failure_is_safe(client, monkeypatch):
     class Broken(LLMProvider):
         name = "broken"
+        is_real_model = True
         def complete(self, messages, tools):
-            raise AIProviderError("down")
+            raise AIProviderError("anthropic http 401")
+    from app.core.config import get_settings
     set_date(client, TODAY)
     set_provider(Broken())
-    r = client.post("/api/assistant/ask", json={"question": "What did he write about family?"},
-                    headers=login(client, "maria"))
+    h = login(client, "maria")
+    # default: falls back to the built-in assistant, same authorization, still grounded
+    a = client.post("/api/assistant/ask", json={"question": "What did he write about family?"}, headers=h).json()
+    assert a["kind"] == "summary" and a["grounded"] and a["provider"]["fallback"] is True
+    # fallback disabled: a safe error, nothing shared
+    monkeypatch.setattr(get_settings(), "ai_fallback_to_builtin", False)
+    r = client.post("/api/assistant/ask", json={"question": "What did he write about family?"}, headers=h)
     assert r.status_code == 502 and "No information was shared" in r.json()["error"]["message"]
 
 

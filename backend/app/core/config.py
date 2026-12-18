@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     ai_model_summaries: bool = True
     # Previous questions (never previous answers) passed as context for follow-ups.
     ai_context_questions: int = 4
+    # If the real model fails (bad key, outage, no credit), answer with the built-in
+    # deterministic assistant instead of an error. Authorization is identical either way.
+    ai_fallback_to_builtin: bool = True
 
     # Testing tools (simulated date, tamper demonstration). Defaults to off in production.
     allow_simulation: bool | None = None

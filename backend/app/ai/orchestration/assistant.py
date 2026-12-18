@@ -121,6 +121,33 @@ def build_user_message(question: str, context: list[str]) -> str:
 
 def ask(db: Session, owner: m.Owner, beneficiary: m.Beneficiary, actor: m.User, question: str,
         today: date, provider: LLMProvider | None = None, context: list[str] | None = None) -> AssistantAnswer:
+    """Answer with the configured model; if it fails and fallback is on, answer with the
+    built-in assistant (same authorization path, nothing extra is ever shared)."""
+    try:
+        return _ask(db, owner, beneficiary, actor, question, today, provider, context)
+    except AIProviderError as exc:
+        chosen = provider or _safe_provider()
+        if not get_settings().ai_fallback_to_builtin or chosen is None or not chosen.is_real_model:
+            raise
+        log.warning("AI provider failed (%s); answering with the built-in assistant", exc.detail)
+        audit(db, "assistant.fallback_builtin", owner_id=owner.id, actor=actor, outcome="info",
+              reason=str(exc.detail)[:120])
+        db.commit()
+        from app.ai.providers.mock import MockProvider
+        answer = _ask(db, owner, beneficiary, actor, question, today, MockProvider(), context)
+        answer.provider = {**answer.provider, "fallback": True}
+        return answer
+
+
+def _safe_provider() -> LLMProvider | None:
+    try:
+        return get_provider()
+    except AIProviderError:
+        return None
+
+
+def _ask(db: Session, owner: m.Owner, beneficiary: m.Beneficiary, actor: m.User, question: str,
+         today: date, provider: LLMProvider | None = None, context: list[str] | None = None) -> AssistantAnswer:
     question = (question or "").strip()[:1000]
     # 1. AUTHORIZATION FIRST (Prolog). Fails closed. One fact snapshot is used for the whole question.
     try:
@@ -138,7 +165,7 @@ def ask(db: Session, owner: m.Owner, beneficiary: m.Beneficiary, actor: m.User, 
         db.commit()
         return _neutral(None)
 
-    provider = provider or get_provider()
+    provider = provider or get_provider()  # may raise AIProviderError (e.g. key missing)
     summarizer = model_summarizer(provider) if provider.is_real_model and get_settings().ai_model_summaries else None
     box = ToolBox(db, owner, beneficiary, today, access, facts=facts, summarizer=summarizer)
     messages: list[dict] = [

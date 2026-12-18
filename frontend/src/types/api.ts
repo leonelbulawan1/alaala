@@ -150,7 +150,7 @@ export interface AssistantAnswer {
   grounded: boolean
   citations: Citation[]
   quotes: Quote[]
-  provider: { provider?: string; model?: string; is_real_model?: boolean }
+  provider: { provider?: string; model?: string; is_real_model?: boolean; fallback?: boolean }
 }
 
 export interface PortalOverview {
