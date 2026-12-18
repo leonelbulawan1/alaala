@@ -18,11 +18,17 @@ services:
         fromDatabase:
           name: alaala-db
           property: connectionString
+      # AI: Google Gemini (free tier) through its OpenAI-compatible endpoint.
+      # For Claude instead: ALAALA_AI_PROVIDER=anthropic, ALAALA_AI_MODEL=claude-sonnet-5-5, remove BASE_URL.
       - key: ALAALA_AI_PROVIDER
-        value: anthropic
+        value: openai_compatible
+      - key: ALAALA_AI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: ALAALA_AI_MODEL
-        value: claude-sonnet-5-5
-      - key: ALAALA_AI_API_KEY          # your Anthropic API key (console.anthropic.com)
+        value: gemini-2.5-flash
+      - key: ALAALA_AI_REASONING_EFFORT
+        value: none
+      - key: ALAALA_AI_API_KEY          # your AI key (Gemini: aistudio.google.com/apikey)
         sync: false
       - key: ALAALA_ADMIN_EMAIL         # first administrator account
         sync: false
