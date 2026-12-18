@@ -1,0 +1,302 @@
+"""SQLAlchemy ORM schema (normalized). See docs/SYSTEM_ARCHITECTURE.md for the ER diagram.
+
+Authentication data (``users``) is kept apart from diary content
+(``diary_entries``). Diary rows are append-only: an ORM guard rejects
+UPDATE/DELETE, and SQLite triggers (installed by the migration) reject them
+at the database level as well.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import (JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint, event, text)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.exceptions import AppendOnlyViolation
+
+
+def _uuid(prefix: str):
+    return lambda: f"{prefix}_{uuid.uuid4().hex}"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ------------------------------------------------------------------ identity
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("u"))
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))  # owner | beneficiary | admin
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Owner(Base):
+    __tablename__ = "owners"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("o"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), unique=True)
+    handle: Mapped[str] = mapped_column(String(40), unique=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    pronoun: Mapped[str] = mapped_column(String(8), default="he")
+    default_writing_mode: Mapped[str] = mapped_column(String(20), default="light_fix")
+    status: Mapped[str] = mapped_column(String(20), default="alive")  # alive | deceased
+    death_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Beneficiary(Base):
+    __tablename__ = "beneficiaries"
+    __table_args__ = (UniqueConstraint("owner_id", "handle"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("b"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), unique=True, nullable=True)
+    handle: Mapped[str] = mapped_column(String(40))
+    display_name: Mapped[str] = mapped_column(String(120))
+    relationship_label: Mapped[str] = mapped_column(String(80), default="")
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Trustee(Base):
+    __tablename__ = "trustees"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("t"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), unique=True)
+    handle: Mapped[str] = mapped_column(String(40))
+    display_name: Mapped[str] = mapped_column(String(120))
+    contact: Mapped[str] = mapped_column(String(200), default="")
+    unavailable_since: Mapped[date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+# ------------------------------------------------------------------ diary
+class EntryType(Base):
+    __tablename__ = "entry_types"
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    label: Mapped[str] = mapped_column(String(60))
+
+
+class DiaryEntry(Base):
+    """One immutable version of an entry. A correction is a new row whose
+    ``supersedes_id`` points at the version it replaces."""
+
+    __tablename__ = "diary_entries"
+    __table_args__ = (UniqueConstraint("owner_id", "sequence"), UniqueConstraint("entry_hash"),
+                      Index("ix_entries_owner_date", "owner_id", "entry_date"))
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    entry_type: Mapped[str] = mapped_column(ForeignKey("entry_types.code"))
+    title: Mapped[str] = mapped_column(String(200))
+    entry_date: Mapped[date] = mapped_column(Date)
+    recipient: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    original_content: Mapped[str] = mapped_column(Text)
+    processed_content: Mapped[str] = mapped_column(Text)
+    writing_mode: Mapped[str] = mapped_column(String(20))
+    diff_json: Mapped[list] = mapped_column(JSON, default=list)
+    suggestions_json: Mapped[list] = mapped_column(JSON, default=list)
+    supersedes_id: Mapped[str | None] = mapped_column(ForeignKey("diary_entries.id"), nullable=True)
+    previous_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    tags: Mapped[list["EntryTag"]] = relationship(lazy="selectin", order_by="EntryTag.tag")
+    names: Mapped[list["EntryName"]] = relationship(lazy="selectin", order_by="EntryName.name")
+    topics: Mapped[list["EntryTopic"]] = relationship(lazy="selectin", order_by="EntryTopic.topic")
+
+
+class EntryTag(Base):
+    __tablename__ = "entry_tags"
+    entry_id: Mapped[str] = mapped_column(ForeignKey("diary_entries.id"), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+
+
+class EntryName(Base):
+    __tablename__ = "entry_names"
+    entry_id: Mapped[str] = mapped_column(ForeignKey("diary_entries.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), primary_key=True, index=True)
+
+
+class EntryTopic(Base):
+    __tablename__ = "entry_topics"
+    entry_id: Mapped[str] = mapped_column(ForeignKey("diary_entries.id"), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+
+
+class VaultRecord(Base):
+    """Trusted head of each owner's hash chain plus the last verification result."""
+
+    __tablename__ = "vault_records"
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), primary_key=True)
+    head_hash: Mapped[str] = mapped_column(String(64))
+    entry_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verification_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+
+# ------------------------------------------------------------------ policy
+class PolicyProgram(Base):
+    __tablename__ = "policy_programs"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("pp"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), unique=True)
+    name: Mapped[str] = mapped_column(String(120), default="Legacy policy")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PolicyVersion(Base):
+    __tablename__ = "policy_versions"
+    __table_args__ = (UniqueConstraint("program_id", "version"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("pv"))
+    program_id: Mapped[str] = mapped_column(ForeignKey("policy_programs.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(Text)
+    source_hash: Mapped[str] = mapped_column(String(64))
+    ast_json: Mapped[dict] = mapped_column(JSON)
+    compiled_facts: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active | superseded
+    frozen: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ProtocolRow(Base):
+    __tablename__ = "protocols"
+    __table_args__ = (UniqueConstraint("policy_version_id", "beneficiary_handle"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("pr"))
+    policy_version_id: Mapped[str] = mapped_column(ForeignKey("policy_versions.id"), index=True)
+    beneficiary_handle: Mapped[str] = mapped_column(String(40))
+
+
+class PermissionGrant(Base):
+    __tablename__ = "permission_grants"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("g"))
+    protocol_id: Mapped[str] = mapped_column(ForeignKey("protocols.id"), index=True)
+    level: Mapped[str] = mapped_column(String(20))
+    selector: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(String(300))
+
+
+class ExplicitDenial(Base):
+    __tablename__ = "explicit_denials"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("d"))
+    protocol_id: Mapped[str] = mapped_column(ForeignKey("protocols.id"), index=True)
+    level: Mapped[str] = mapped_column(String(20))
+    selector: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(String(300))
+
+
+class LetterRelease(Base):
+    __tablename__ = "letter_releases"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("lr"))
+    policy_version_id: Mapped[str] = mapped_column(ForeignKey("policy_versions.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    beneficiary_handle: Mapped[str] = mapped_column(String(40))
+    release_date: Mapped[date] = mapped_column(Date)
+
+
+class CustodyRule(Base):
+    __tablename__ = "custody_rules"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("cr"))
+    policy_version_id: Mapped[str] = mapped_column(ForeignKey("policy_versions.id"), unique=True)
+    successor_handle: Mapped[str] = mapped_column(String(40))
+    days: Mapped[int] = mapped_column(Integer)
+
+
+class CustodyTransfer(Base):
+    __tablename__ = "custody_transfers"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("ct"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"), index=True)
+    from_handle: Mapped[str] = mapped_column(String(40))
+    to_handle: Mapped[str] = mapped_column(String(40))
+    effective_date: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+# ------------------------------------------------------------------ audit / AI / settings
+class AuditEvent(Base):
+    """Security log. Never stores entry content."""
+
+    __tablename__ = "audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[str | None] = mapped_column(ForeignKey("owners.id"), nullable=True, index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(60), index=True)
+    outcome: Mapped[str] = mapped_column(String(20), default="info")  # allow | deny | info | error
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class AISession(Base):
+    __tablename__ = "ai_sessions"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid("s"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("owners.id"))
+    provider: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class AIMessage(Base):
+    __tablename__ = "ai_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("ai_sessions.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20))  # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    response_kind: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+
+
+# ------------------------------------------------------------------ append-only guards
+@event.listens_for(DiaryEntry, "before_update")
+def _block_entry_update(mapper, connection, target):  # noqa: ANN001
+    raise AppendOnlyViolation("diary_entries rows are immutable")
+
+
+@event.listens_for(DiaryEntry, "before_delete")
+def _block_entry_delete(mapper, connection, target):  # noqa: ANN001
+    raise AppendOnlyViolation("diary_entries rows cannot be deleted")
+
+
+APPEND_ONLY_TRIGGERS = (
+    """CREATE TRIGGER IF NOT EXISTS diary_entries_no_update BEFORE UPDATE ON diary_entries
+       BEGIN SELECT RAISE(ABORT, 'diary_entries is append-only'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS diary_entries_no_delete BEFORE DELETE ON diary_entries
+       BEGIN SELECT RAISE(ABORT, 'diary_entries is append-only'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS entry_tags_no_update BEFORE UPDATE ON entry_tags
+       BEGIN SELECT RAISE(ABORT, 'entry_tags is append-only'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS entry_tags_no_delete BEFORE DELETE ON entry_tags
+       BEGIN SELECT RAISE(ABORT, 'entry_tags is append-only'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS policy_versions_no_delete BEFORE DELETE ON policy_versions
+       BEGIN SELECT RAISE(ABORT, 'policy history is preserved'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS policy_versions_frozen_guard BEFORE UPDATE ON policy_versions
+       WHEN OLD.frozen = 1 AND (NEW.source != OLD.source OR NEW.compiled_facts != OLD.compiled_facts
+                               OR NEW.frozen = 0 OR NEW.status != OLD.status)
+       BEGIN SELECT RAISE(ABORT, 'frozen policy cannot change'); END;""",
+    """CREATE TRIGGER IF NOT EXISTS policy_versions_source_immutable BEFORE UPDATE ON policy_versions
+       WHEN NEW.source != OLD.source OR NEW.compiled_facts != OLD.compiled_facts
+       BEGIN SELECT RAISE(ABORT, 'policy versions are immutable'); END;""",
+)
+
+
+def install_append_only_triggers(connection) -> None:
+    if connection.dialect.name != "sqlite":
+        return  # PostgreSQL equivalents are documented in docs/SYSTEM_ARCHITECTURE.md
+    for ddl in APPEND_ONLY_TRIGGERS:
+        connection.execute(text(ddl))

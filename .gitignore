@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+backend/*.db
+*.db-journal
+# Node
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+# Env / secrets
+.env
+backend/.env
+frontend/.env
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

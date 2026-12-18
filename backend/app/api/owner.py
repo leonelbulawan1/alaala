@@ -1,0 +1,327 @@
+"""Owner-facing API: dashboard, entries, writing modes, beneficiaries, trustee,
+policies, vault integrity and security events."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.database import models as m
+from app.database.session import get_db
+from app.exceptions import NotFound, PolicyFrozen, ValidationFailed
+from app.schemas import (BeneficiaryIn, EntryIn, OwnerSettingsIn, PolicyIn, PreviewIn, RevisionIn,
+                         TrusteeIn)
+from app.security.auth import Identity, hash_password, require_owner
+from app.services import authorization_service as authz
+from app.services import policy_service, vault_service
+from app.services.common import audit, today
+from app.writing_modes.modes import describe_modes
+
+router = APIRouter(prefix="/api", tags=["Owner"])
+
+
+def _alive(identity: Identity) -> m.Owner:
+    owner = identity.owner
+    if owner.status == "deceased":
+        raise PolicyFrozen("owner deceased", public_message="This vault is frozen. No further changes can be made.")
+    return owner
+
+
+def entry_out(row: m.DiaryEntry, *, full: bool = True) -> dict:
+    out = {
+        "id": row.id, "sequence": row.sequence, "entry_type": row.entry_type, "title": row.title,
+        "entry_date": row.entry_date.isoformat(), "recipient": row.recipient,
+        "tags": [t.tag for t in row.tags], "names": [n.name for n in row.names],
+        "topics": [t.topic for t in row.topics], "writing_mode": row.writing_mode,
+        "supersedes_id": row.supersedes_id, "created_at": row.created_at.isoformat(),
+        "entry_hash": row.entry_hash, "previous_hash": row.previous_hash,
+    }
+    if full:
+        out |= {"original_content": row.original_content, "processed_content": row.processed_content,
+                "diff": row.diff_json, "suggestions": row.suggestions_json}
+    else:
+        out["excerpt"] = (row.processed_content[:140] + "…") if len(row.processed_content) > 140 \
+            else row.processed_content
+    return out
+
+
+# ------------------------------------------------------------------ dashboard / settings
+@router.get("/owner/dashboard")
+def dashboard(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    owner = identity.owner
+    current = vault_service.current_rows(db, owner.id)
+    all_rows = vault_service.entry_rows(db, owner.id)
+    bens = db.query(m.Beneficiary).filter_by(owner_id=owner.id).all()
+    policy = authz.active_policy(db, owner.id)
+    vr = db.get(m.VaultRecord, owner.id)
+    report = vault_service.verify(db, owner.id, record=False)
+    return {
+        "owner": {"display_name": owner.display_name, "handle": owner.handle, "status": owner.status,
+                  "pronoun": owner.pronoun, "default_writing_mode": owner.default_writing_mode},
+        "stats": {"entries": len(current), "versions": len(all_rows),
+                  "letters": sum(1 for r in current if r.entry_type == "letter"),
+                  "beneficiaries": sum(1 for b in bens if b.status == "active"),
+                  "by_mode": dict(Counter(r.writing_mode for r in current))},
+        "recent_entries": [entry_out(r, full=False) for r in sorted(current, key=lambda r: r.sequence)[-5:][::-1]],
+        "beneficiaries": [{"handle": b.handle, "display_name": b.display_name, "status": b.status,
+                           "relationship": b.relationship_label} for b in bens],
+        "policy": {"active_version": policy.version if policy else None, "frozen": bool(policy and policy.frozen),
+                   "updated_at": policy.created_at.isoformat() if policy else None},
+        "integrity": {"valid": report.valid, "record_count": len(report.checks),
+                      "last_verified_at": vr.last_verified_at.isoformat() if vr and vr.last_verified_at else None},
+        "today": today(db).isoformat(),
+    }
+
+
+@router.patch("/owner/settings")
+def update_settings(body: OwnerSettingsIn, identity: Identity = Depends(require_owner),
+                    db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    if body.display_name:
+        owner.display_name = body.display_name
+    if body.pronoun:
+        owner.pronoun = body.pronoun
+    if body.default_writing_mode:
+        owner.default_writing_mode = body.default_writing_mode
+    audit(db, "owner.settings_updated", owner_id=owner.id, actor=identity.user, outcome="allow",
+          fields=[k for k, v in body.model_dump().items() if v is not None])
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ writing modes
+@router.get("/writing-modes", tags=["Writing modes"])
+def writing_modes():
+    return describe_modes()
+
+
+@router.post("/writing-modes/preview", tags=["Writing modes"])
+def writing_mode_preview(body: PreviewIn, identity: Identity = Depends(require_owner),
+                         db: Session = Depends(get_db)):
+    return vault_service.preview(body.content, body.mode, vault_service.known_names(db, identity.owner.id))
+
+
+# ------------------------------------------------------------------ entries
+@router.get("/entries", tags=["Diary entries"])
+def list_entries(q: str | None = Query(default=None, max_length=100), entry_type: str | None = None,
+                 tag: str | None = None, identity: Identity = Depends(require_owner),
+                 db: Session = Depends(get_db)):
+    rows = vault_service.current_rows(db, identity.owner.id)
+    if entry_type:
+        rows = [r for r in rows if r.entry_type == entry_type]
+    if tag:
+        rows = [r for r in rows if tag.lower() in {t.tag for t in r.tags}]
+    if q:
+        ql = q.lower()
+        rows = [r for r in rows if ql in r.title.lower() or ql in r.processed_content.lower()
+                or ql in r.original_content.lower()]
+    rows.sort(key=lambda r: (r.entry_date, r.sequence), reverse=True)
+    return [entry_out(r, full=False) for r in rows]
+
+
+@router.post("/entries", status_code=201, tags=["Diary entries"])
+def create_entry(body: EntryIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    if body.entry_type == "letter" and not body.recipient:
+        raise ValidationFailed("recipient", public_message="Choose who the letter is addressed to.")
+    row = vault_service.create_entry(db, owner, identity.user, entry_type=body.entry_type, title=body.title,
+                                     content=body.content, entry_date=body.entry_date, tags=body.tags,
+                                     writing_mode=body.writing_mode, recipient=body.recipient)
+    return entry_out(row)
+
+
+@router.get("/entries/{entry_id}", tags=["Diary entries"])
+def get_entry(entry_id: str, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    row = db.get(m.DiaryEntry, entry_id)
+    if not row or row.owner_id != identity.owner.id:
+        raise NotFound("entry")
+    chain = vault_service.history(db, identity.owner.id, entry_id)
+    report = vault_service.verify(db, identity.owner.id, record=False)
+    return {**entry_out(row),
+            "history": [entry_out(r, full=False) | {"original_content": r.original_content} for r in chain],
+            "is_current": chain[-1].id == row.id,
+            "integrity_ok": row.id in report.trusted_ids}
+
+
+@router.post("/entries/{entry_id}/revisions", status_code=201, tags=["Diary entries"])
+def revise_entry(entry_id: str, body: RevisionIn, identity: Identity = Depends(require_owner),
+                 db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    row = db.get(m.DiaryEntry, entry_id)
+    if not row or row.owner_id != owner.id:
+        raise NotFound("entry")
+    new = vault_service.revise_entry(db, owner, identity.user, entry_id, content=body.content,
+                                     writing_mode=body.writing_mode, title=body.title)
+    return entry_out(new)
+
+
+# ------------------------------------------------------------------ beneficiaries & trustee
+@router.get("/beneficiaries", tags=["Beneficiaries"])
+def list_beneficiaries(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    owner = identity.owner
+    policy = authz.active_policy(db, owner.id)
+    protos: dict[str, dict] = {}
+    if policy:
+        for p in db.query(m.ProtocolRow).filter_by(policy_version_id=policy.id).all():
+            protos[p.beneficiary_handle] = {
+                "grants": [g.description for g in db.query(m.PermissionGrant).filter_by(protocol_id=p.id)],
+                "denials": [d.description for d in db.query(m.ExplicitDenial).filter_by(protocol_id=p.id)]}
+        releases = db.query(m.LetterRelease).filter_by(policy_version_id=policy.id).all()
+        custody = db.query(m.CustodyRule).filter_by(policy_version_id=policy.id).one_or_none()
+    else:
+        releases, custody = [], None
+    out = []
+    for b in db.query(m.Beneficiary).filter_by(owner_id=owner.id).order_by(m.Beneficiary.created_at).all():
+        out.append({
+            "id": b.id, "handle": b.handle, "display_name": b.display_name, "relationship": b.relationship_label,
+            "status": b.status, "has_login": b.user_id is not None,
+            "protocol": protos.get(b.handle),
+            "releases": [{"title": r.title, "release_date": r.release_date.isoformat()}
+                         for r in releases if r.beneficiary_handle == b.handle],
+            "custody_successor": bool(custody and custody.successor_handle == b.handle),
+        })
+    trustee = db.query(m.Trustee).filter_by(owner_id=owner.id).one_or_none()
+    return {"beneficiaries": out,
+            "trustee": {"handle": trustee.handle, "display_name": trustee.display_name, "contact": trustee.contact,
+                        "unavailable_since": trustee.unavailable_since.isoformat()
+                        if trustee.unavailable_since else None} if trustee else None,
+            "custody_rule": {"successor": custody.successor_handle, "days": custody.days} if custody else None}
+
+
+@router.post("/beneficiaries", status_code=201, tags=["Beneficiaries"])
+def add_beneficiary(body: BeneficiaryIn, identity: Identity = Depends(require_owner),
+                    db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    if db.query(m.Beneficiary).filter_by(owner_id=owner.id, handle=body.handle).first():
+        raise ValidationFailed("dup", public_message="A beneficiary with that handle already exists.")
+    user_id = None
+    if body.email:
+        if not body.password:
+            raise ValidationFailed("pw", public_message="Set an initial password for the beneficiary's login.")
+        if db.query(m.User).filter_by(email=body.email.lower()).first():
+            raise ValidationFailed("email", public_message="An account with that email already exists.")
+        user = m.User(email=body.email.lower(), password_hash=hash_password(body.password), role="beneficiary")
+        db.add(user)
+        db.flush()
+        user_id = user.id
+    b = m.Beneficiary(owner_id=owner.id, handle=body.handle, display_name=body.display_name,
+                      relationship_label=body.relationship, user_id=user_id)
+    db.add(b)
+    audit(db, "beneficiary.registered", owner_id=owner.id, actor=identity.user, outcome="allow", handle=body.handle)
+    db.commit()
+    return {"id": b.id, "handle": b.handle}
+
+
+@router.post("/beneficiaries/{beneficiary_id}/revoke", tags=["Beneficiaries"])
+def revoke_beneficiary(beneficiary_id: str, identity: Identity = Depends(require_owner),
+                       db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    b = db.get(m.Beneficiary, beneficiary_id)
+    if not b or b.owner_id != owner.id:
+        raise NotFound("beneficiary")
+    b.status = "revoked"
+    audit(db, "beneficiary.revoked", owner_id=owner.id, actor=identity.user, outcome="info", handle=b.handle)
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/trustee", tags=["Beneficiaries"])
+def set_trustee(body: TrusteeIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    owner = _alive(identity)
+    t = db.query(m.Trustee).filter_by(owner_id=owner.id).one_or_none()
+    if t is None:
+        t = m.Trustee(owner_id=owner.id, handle=body.handle, display_name=body.display_name)
+        db.add(t)
+    t.handle, t.display_name, t.contact = body.handle, body.display_name, body.contact
+    audit(db, "trustee.set", owner_id=owner.id, actor=identity.user, outcome="info", handle=body.handle)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/authorization/preview", tags=["Authorization"])
+def access_preview(beneficiary: str, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    """Let the OWNER see what Prolog would grant a beneficiary today (owner's own data)."""
+    owner = identity.owner
+    access = authz.access_map(db, owner, beneficiary.lower(), today(db))
+    rows = {r.id: r for r in vault_service.current_rows(db, owner.id)}
+    return {"beneficiary": beneficiary.lower(), "today": today(db).isoformat(),
+            "entries": [{"id": eid, "title": rows[eid].title, "entry_date": rows[eid].entry_date.isoformat(),
+                         "level": lvl} for eid, lvl in sorted(access.items(), key=lambda kv: rows[kv[0]].entry_date)
+                        if eid in rows]}
+
+
+# ------------------------------------------------------------------ policies
+def _version_out(v: m.PolicyVersion, *, full: bool = False) -> dict:
+    out = {"version": v.version, "status": v.status, "frozen": v.frozen, "source_hash": v.source_hash,
+           "created_at": v.created_at.isoformat()}
+    if full:
+        out |= {"source": v.source, "compiled_facts": v.compiled_facts, "ast": v.ast_json}
+    return out
+
+
+@router.get("/policies", tags=["Policies"])
+def get_policies(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    vs = policy_service.versions(db, identity.owner.id)
+    active = next((v for v in vs if v.status == "active"), None)
+    statements = []
+    if active:
+        try:
+            statements = policy_service.preview_dict(policy_service.validate(db, identity.owner, active.source))["statements"]
+        except Exception:  # pragma: no cover - a beneficiary could have been revoked since
+            statements = []
+    return {"active": _version_out(active, full=True) | {"statements": statements} if active else None,
+            "versions": [_version_out(v) for v in vs],
+            "frozen": identity.owner.status == "deceased"}
+
+
+@router.get("/policies/{version}", tags=["Policies"])
+def get_policy_version(version: int, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    for v in policy_service.versions(db, identity.owner.id):
+        if v.version == version:
+            return _version_out(v, full=True)
+    raise NotFound("policy version")
+
+
+@router.post("/policies/validate", tags=["Policy validation"])
+def validate_policy(body: PolicyIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    cp = policy_service.validate(db, identity.owner, body.source)
+    return policy_service.preview_dict(cp)
+
+
+@router.post("/policies/activate", status_code=201, tags=["Policies"])
+def activate_policy(body: PolicyIn, identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    v = policy_service.activate(db, identity.owner, identity.user, body.source)
+    return _version_out(v, full=True)
+
+
+# ------------------------------------------------------------------ vault & security
+@router.get("/vault/status", tags=["Vault integrity"])
+def vault_status(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    owner = identity.owner
+    report = vault_service.verify(db, owner.id, record=False)
+    vr = db.get(m.VaultRecord, owner.id)
+    policy = authz.active_policy(db, owner.id)
+    return {"report": report.to_dict(),
+            "vault": {"head_hash": vr.head_hash if vr else None, "entry_count": vr.entry_count if vr else 0,
+                      "last_verified_at": vr.last_verified_at.isoformat() if vr and vr.last_verified_at else None,
+                      "last_verification_ok": vr.last_verification_ok if vr else None},
+            "chain": [{"sequence": c.sequence, "hash_ok": c.hash_ok, "link_ok": c.link_ok} for c in report.checks],
+            "policy": {"version": policy.version if policy else None, "frozen": bool(policy and policy.frozen)},
+            "owner_status": owner.status,
+            "prolog": authz.engine().status().__dict__}
+
+
+@router.post("/vault/verify", tags=["Vault integrity"])
+def vault_verify(identity: Identity = Depends(require_owner), db: Session = Depends(get_db)):
+    return vault_service.verify(db, identity.owner.id, identity.user).to_dict()
+
+
+@router.get("/security/events", tags=["Security events"])
+def security_events(limit: int = Query(default=50, le=200), identity: Identity = Depends(require_owner),
+                    db: Session = Depends(get_db)):
+    rows = (db.query(m.AuditEvent).filter_by(owner_id=identity.owner.id)
+            .order_by(m.AuditEvent.id.desc()).limit(limit).all())
+    return [{"id": r.id, "event_type": r.event_type, "outcome": r.outcome, "detail": r.detail,
+             "created_at": r.created_at.isoformat()} for r in rows]
