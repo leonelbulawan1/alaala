@@ -28,5 +28,5 @@ def get_provider() -> LLMProvider:
         return AnthropicProvider(s.ai_model, s.ai_api_key, s.ai_base_url, s.ai_timeout_seconds)
     if s.ai_provider == "openai_compatible":
         return OpenAICompatibleProvider(s.ai_model, s.ai_base_url or "https://api.openai.com/v1", s.ai_api_key,
-                                        s.ai_timeout_seconds)
+                                        s.ai_timeout_seconds, s.ai_reasoning_effort)
     raise AIProviderError(f"unknown provider {s.ai_provider!r}")

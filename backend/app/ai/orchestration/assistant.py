@@ -181,7 +181,8 @@ def _ask(db: Session, owner: m.Owner, beneficiary: m.Beneficiary, actor: m.User,
                 break
             messages.append({"role": "assistant", "content": turn.text,
                              "tool_calls": [{"id": c.id, "type": "function",
-                                             "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
+                                             "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                                             **({"extra_content": c.extra} if c.extra else {})}
                                             for c in turn.tool_calls]})
             for call in turn.tool_calls:
                 result = box.execute(call)

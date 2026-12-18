@@ -227,3 +227,36 @@ def test_bootstrap_creates_admin(db_url, monkeypatch):
         assert "created" in ensure_admin(db)
         assert "already exists" in ensure_admin(db)
         assert db.query(m.User).filter_by(email="root@alaala.test").one().role == "admin"
+
+
+# ---------------------------------------------------------------- Gemini (OpenAI-compatible endpoint)
+def test_gemini_style_provider_end_to_end(client):
+    from app.ai.providers.openai_compatible import OpenAICompatibleProvider
+    seen = []
+    script = [
+        {"tool_calls": [{"id": "", "type": "function", "extra_content": {"google": {"thought_signature": "sig1"}},
+                         "function": {"name": "search_authorized_entries", "arguments": '{"query": "family"}'}}]},
+        {"tool_calls": [{"id": "c2", "type": "function",
+                         "function": {"name": "get_entry_summary", "arguments": '{"ref": "ref-1"}'}}]},
+        {"content": "He wrote about Maria's graduation [ref-1]."},
+    ]
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        assert request.headers["authorization"] == "Bearer g-test"
+        if not body.get("tools"):
+            assert "tools" not in body and "tool_choice" not in body  # empty tools list never sent
+            return httpx.Response(200, json={"choices": [{"message": {"content": "He described a proud family day."}}]})
+        return httpx.Response(200, json={"choices": [{"message": script.pop(0)}]})
+
+    p = OpenAICompatibleProvider("gemini-test", "https://example.test/v1beta/openai", "g-test",
+                                 reasoning_effort="none", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    set_provider(p)
+    set_date(client, TODAY)
+    a = ask(client, login(client, "maria"), "What did he write about family?")
+    assert a["grounded"] and a["citations"][0]["date"] == "2015-06-14"
+    second = [b for b in seen if b.get("tools")][1]
+    echoed = second["messages"][2]["tool_calls"][0]
+    assert echoed["id"] == "call_1" and echoed["extra_content"]["google"]["thought_signature"] == "sig1"
+    assert all(b.get("reasoning_effort") == "none" for b in seen)

@@ -15,6 +15,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict
+    extra: dict | None = None  # provider data that must be echoed back (e.g. Gemini thought signatures)
 
 
 @dataclass(frozen=True)

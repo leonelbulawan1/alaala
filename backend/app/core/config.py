@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     ai_base_url: str = ""
     ai_api_key: str = ""
     ai_timeout_seconds: float = 30.0
+    # Optional, for OpenAI-compatible providers: "none" | "low" | "medium" | "high" (e.g. Gemini thinking)
+    ai_reasoning_effort: str = ""
     # With a real model, summary-level entries are summarised by an isolated model call
     # (output checked for verbatim copying; falls back to the deterministic summary).
     ai_model_summaries: bool = True
